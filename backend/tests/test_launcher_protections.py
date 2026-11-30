@@ -1,20 +1,23 @@
 """Gate de regressão da arquitetura do launcher (scripts/cli.mjs).
 
-Modelo vigente (0.1.48): LAUNCHER DESCARTÁVEL (padrão PandaNews). Mais de 10
-tentativas comprovaram que o terminal (PTY/cmd.exe/npx.cmd) SEMPRE mata o Node
-e, com ele, o Python — por isso o terminal preso foi abandonado. O `start`:
-  1. sobe o Python com `stdio: ['ignore', logFd, logFd]` (tudo em
+Modelo vigente (0.1.49): LAUNCHER VIVO / FOREGROUND (padrão PandaNews
+v0.6.12). A âncora inquebrável é um `setInterval` longo **sem `child.unref()`**
+— o terminal fica preso, o prompt só volta pelo Ctrl+C e o `kill` é apenas
+fallback para processos zumbis. O `start`:
+  1. sobe o Python com `stdio: ['ignore', logFd, logFd]` (logs em
      storage/logs/backend.log), `detached: true` (grupo próprio) e
-     `windowsHide: true`;
-  2. dá `fs.closeSync(logFd)` e `child.unref()` — o Node NÃO espera pelo filho;
-  3. confirma o health (nunca finge sucesso: crash na subida avisa com o fim
-     do log e encerra com código);
-  4. grava o lock (`leadmaster.pid`), imprime o sucesso e ENCERRA — o prompt
-     volta e o Python segue no ar até o `kill`.
+     `windowsHide: true` — e NUNCA com `child.unref()`;
+  2. cria a âncora `const keepAlive = setInterval(() => {}, 1000*60*60*24)`;
+  3. SIGINT/SIGTERM/SIGBREAK chamam `encerrarSessao`: limpam a âncora, matam a
+     árvore do Python e removem o lock;
+  4. confirma o health (crash na subida avisa com o fim do log e encerra com
+     código — nunca finge sucesso);
+  5. imprime o sucesso FOREGROUND ("pressione Ctrl+C"); o `kill` é citado
+     apenas como limpeza de zumbis.
 
-São PROIBIDOS (falha do gate): readline, setInterval, dummy server
+São PROIBIDOS (falha do gate): `child.unref()`, `readline`, dummy server
 (`http.createServer`), `await new Promise`, `process.stdin.resume`, `beforeExit`
-e qualquer amarração da morte do Python à do Node após o sucesso.
+e o `exit` no start.bat (usa `pause`).
 Continuam valendo: lock file, comando kill, kill switch, guarda da consola.
 """
 
@@ -59,34 +62,36 @@ class TestLauncherProtections:
         assert "fs.closeSync(logFd)" in corpo
         assert "logFd" in corpo
 
-    def test_unref_obrigatorio_modelo_descartavel(self):
-        # Sem `child.unref()` o Node esperaria o filho e o terminal preso
-        # voltaria — o oposto exato do padrão PandaNews.
+    def test_unref_proibido_modelo_vivo(self):
+        # Regra 0.1.49 (padrão PandaNews v0.6.12): launcher VIVO. `child.unref()`
+        # liberaria o filho e esvaziaria o loop — o terminal voltaria ao prompt.
         codigo = _codigo_sem_comentarios()
-        assert "child.unref()" in codigo, "child.unref() desapareceu (obrigatório no modelo descartável)"
+        assert "child.unref" not in codigo, "child.unref() voltou (proibido no modelo vivo)"
+        assert "fs.closeSync(logFd)" in codigo  # o fd é fechado, o child NÃO
 
     def test_worker_isolado(self):
         corpo = _corpo_cmd_start()
         assert "detached: true" in corpo  # grupo próprio: sobrevive ao terminal
         assert "windowsHide: true" in corpo  # nunca janela de console
 
-    def test_mensagem_de_sucesso_instrui_o_kill(self):
-        # A mensagem final ensina: background, caminho do log, navegador e
-        # encerramento pelo kill.
+    def test_mensagem_de_sucesso_foreground(self):
+        # A mensagem final ensina: foreground, caminho do log, navegador e
+        # encerramento pelo Ctrl+C (kill apenas para zumbis).
         corpo = _corpo_cmd_start()
-        assert "LeadMaster rodando em background na porta" in corpo
-        assert "Os logs estão em:" in corpo
-        assert "backend.log" in corpo
+        assert "LeadMaster rodando em foreground na porta" in corpo
+        assert "Os logs do servidor estão em:" in corpo
         assert "Abra o navegador" in corpo
-        assert "Para encerrar o servidor, rode: npx --yes @danhachuel/leadmaster kill" in corpo
+        assert "Para encerrar, pressione Ctrl+C." in corpo
+        assert "kill" in corpo  # citado como limpeza de zumbis
 
-    def test_nenhum_keep_alive_no_start(self):
-        # Zero âncoras de terminal: após a mensagem de sucesso o launcher
-        # encerra naturalmente e o prompt volta (comportamento esperado).
+    def test_ancora_inquebravel_obrigatoria(self):
+        # Regra 0.1.49: a âncora é um setInterval longo (24h) — o terminal
+        # fica preso; readline/dummy/await new Promise seguem proibidos.
         codigo = _codigo_sem_comentarios()
+        assert "const keepAlive = setInterval(() => {}, 1000 * 60 * 60 * 24)" in codigo
+        assert "clearInterval(keepAlive)" in codigo
         for proibido in (
             "readline",
-            "setInterval",
             "http.createServer",
             "await new Promise",
             "process.stdin.resume",
@@ -94,13 +99,17 @@ class TestLauncherProtections:
         ):
             assert proibido not in codigo, f"keep-alive proibido voltou: {proibido}"
 
-    def test_morte_do_python_nao_amarrada_ao_node(self):
-        # Após o sucesso, a morte do Python NÃO encerra nada (o launcher já
-        # saiu). Durante a subida, o crash avisa com o fim do log.
+    def test_ctrl_c_mata_pai_e_filho(self):
+        # Regra 0.1.49: SIGINT/SIGTERM/SIGBREAK encerram pai E filho com lock
+        # limpo (encerrarSessao) — o kill é apenas fallback para zumbis.
         corpo = _corpo_cmd_start()
-        assert "child.on('exit'" in corpo
-        assert "Servidor local encerrou" in corpo
-        assert "sucessoAnunciado" in corpo  # o handler só age ANTES do sucesso
+        assert "encerrarSessao" in corpo
+        assert "process.on('SIGINT'" in corpo
+        assert "matarArvoreProcesso" in corpo
+        assert "removerLock(home)" in corpo
+        # Após o sucesso, a morte do Python também encerra a sessão (com aviso).
+        assert "sucessoAnunciado" in corpo
+        assert "a sessão será encerrada" in corpo
 
     def test_exit_trace_sem_alarme_no_sucesso(self):
         # Saída com código 0 (inclusive no `start`, por design) não é alarme —
@@ -176,16 +185,18 @@ class TestLauncherProtections:
         assert "netstat" in c or "lsof" in c
         assert "já está rodando" not in c
 
-    def test_start_bat_descartavel(self):
-        # Regra 0.1.47/0.1.48: o install gera um start.bat que roda o launcher
-        # DIRETO pelo node (sem npx no meio) e dá `exit` — a janela preta fecha
-        # sozinha (sem `pause`), porque o servidor fica no ar em background.
+    def test_start_bat_foreground(self):
+        # Regra 0.1.47/0.1.49: o install gera um start.bat que roda o launcher
+        # DIRETO pelo node (sem npx no meio) e termina com `pause` — após o
+        # Ctrl+C a janela fica legível até uma tecla (modelo foreground).
         c = _conteudo()
-        codigo = _codigo_sem_comentarios()
         assert "gerarStartBat(" in c
         assert "async function cmdInstall(" in c
         install = c[c.index("async function cmdInstall(") : c.index("function cmdStart(")]
         assert "gerarStartBat(home)" in install
         assert 'node "%~dp0.runtime' in c
-        assert "'exit'" in c
-        assert "pause" not in codigo  # a janela preta fecha sozinha (sem pause)
+        assert "'pause'" in c  # pause (não exit): janela legível após o Ctrl+C
+        # O `exit` do modelo descartável saiu do .bat gerado.
+        bat_src = c[c.index("function gerarStartBat(") :]
+        bat_src = bat_src[: bat_src.index("\n}\n")]
+        assert "'exit'" not in bat_src, "o .bat ainda tem exit (modelo descartável)"

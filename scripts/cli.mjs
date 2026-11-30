@@ -163,7 +163,8 @@ function gerarStartBat(home) {
       'title LeadMaster',
       'cd /d "%~dp0"',
       'node "%~dp0.runtime\\cli.mjs" start %*',
-      'exit',
+      // pause (não exit): após o Ctrl+C a janela fica legível até uma tecla.
+      'pause',
       '',
     ].join('\r\n');
     const caminho = path.join(home, 'start.bat');
@@ -755,7 +756,15 @@ function cmdStart(args) {
       windowsHide: true,               // nunca abre janela de console
     });
     fs.closeSync(logFd);
-    child.unref(); // LIBERTA o filho — o Node não espera por ele (descartável)
+    // MODELO PANDA-NEWS v0.6.12: launcher VIVO (foreground). O child NÃO leva
+    // unref() — o Node segue dono da sessão e só encerra pelo Ctrl+C.
+    // stdio em arquivo (nenhum pipe para o terminal) + detached (o Python
+    // sobrevive a um fechamento forçado da janela) permanecem.
+    //
+    // Âncora inquebrável (NUNCA usar unref no child): um setInterval longo
+    // mantém o event loop vivo independentemente do estado do stdin/PTY —
+    // é o que segura o terminal no MobaXterm/cmd/PowerShell.
+    const keepAlive = setInterval(() => {}, 1000 * 60 * 60 * 24); // 24 horas
 
     // Captura de falhas do spawn (regra inviolável): sem listener, um erro
     // de spawn virava exceção silenciosa e o launcher morria sem explicação.
@@ -783,9 +792,20 @@ function cmdStart(args) {
       }
     };
     child.on('exit', (code, signal) => {
-      if (sucessoAnunciado) return;
       const motivo = signal ? `sinal ${signal}` : `código ${code}`;
-      console.error(`✗ Servidor local encerrou (${motivo}) antes de ficar pronto.`);
+      if (!sucessoAnunciado) {
+        // Crash DURANTE a janela de startup: o terminal é liberado COM o
+        // motivo e o fim do backend.log — nunca fingimos sucesso.
+        console.error(`✗ Servidor local encerrou (${motivo}) antes de ficar pronto.`);
+        console.error(`  Veja o log: ${logPath}`);
+        mostrarFimDoLog();
+        removerLock(home);
+        process.exit(code === null || code === undefined ? 1 : code);
+        return;
+      }
+      // Após o sucesso: o servidor morreu — a sessão perdeu o sentido.
+      // A âncora NÃO segura uma sessão sem servidor: avisa e encerra.
+      console.error(`\n✗ Servidor local encerrou (${motivo}) — a sessão será encerrada.`);
       console.error(`  Veja o log: ${logPath}`);
       mostrarFimDoLog();
       removerLock(home);
@@ -796,21 +816,29 @@ function cmdStart(args) {
     // switch do próximo start).
     escreverLock(home, child.pid ?? null, porta);
 
-    // Interrupção durante a janela de startup (antes do sucesso): cleanup
-    // completo — não deixamos meio servidor no ar com lock antigo.
-    const pararTudo = (codigo) => {
-      if (child && child.pid) matarArvoreProcesso(child.pid);
+    // Encerramento da sessão (Ctrl+C): mata o backend, limpa o lock e devolve o
+    // terminal. `matarArvoreProcesso` é síncrono (taskkill /T /F) — garante que
+    // a árvore do Python caiu ANTES do process.exit.
+    const encerrarSessao = (codigo = 0) => {
+      if (keepAlive) clearInterval(keepAlive);
+      if (child && child.pid) {
+        if (platform() === 'win32') {
+          matarArvoreProcesso(child.pid);
+        } else {
+          child.kill('SIGINT');
+        }
+      }
       removerLock(home);
       process.exit(codigo);
     };
-    process.on('SIGINT', () => pararTudo(0));
-    process.on('SIGTERM', () => pararTudo(0));
+    process.on('SIGINT', () => encerrarSessao(0));
+    process.on('SIGTERM', () => encerrarSessao(0));
     if (platform() === 'win32') {
       // SIGBREAK (Ctrl+Break): parada legítima também no Windows.
-      process.on('SIGBREAK', () => pararTudo(0));
+      process.on('SIGBREAK', () => encerrarSessao(0));
     }
 
-    console.log(`→ Subindo servidor local em ${url} (modo background — padrão PandaNews)...`);
+    console.log(`→ Subindo servidor local em ${url} (modo foreground — padrão PandaNews v0.6.12)...`);
     const health = await waitForHealth(porta, 120000);
     if (!health) {
       console.error(`✗ O servidor não respondeu em ${url} dentro do tempo limite.`);
@@ -822,21 +850,21 @@ function cmdStart(args) {
     sucessoAnunciado = true;
 
     console.log('');
-    console.log(`✅ LeadMaster rodando em background na porta ${porta}.`);
-    console.log(`   Os logs estão em: ${logPath}`);
+    console.log(`✅ LeadMaster rodando em foreground na porta ${porta}.`);
+    console.log(`   Os logs do servidor estão em: ${logPath}`);
     console.log(`   Abra o navegador para usar: ${url}`);
-    console.log('   Para encerrar o servidor, rode: npx --yes @danhachuel/leadmaster kill');
+    console.log('   Para encerrar, pressione Ctrl+C.');
+    console.log('   (janela fechada à força? limpe processos zumbis com: npx --yes @danhachuel/leadmaster kill)');
     console.log('');
-    console.log('ℹ O terminal volta ao prompt — o servidor continua rodando (sobrevive ao fechamento da janela).');
+    console.log('ℹ O terminal fica preso exibindo os logs — o prompt só volta pelo Ctrl+C (padrão PandaNews v0.6.12).');
     // start.bat nativo: garante que exista (idempotente) e lembra o usuário.
     const startBat = gerarStartBat(home);
     if (startBat) {
       console.log(`ℹ Início estável no Windows (bypass do npx): ${startBat}`);
     }
-    // Modelo descartável: NÃO existe keep-alive (readline/dummy server/
-    // setInterval/await new Promise são PROIBIDOS). O launcher encerra AQUI e
-    // o prompt volta — comportamento esperado. O Python segue no ar até o
-    // `kill` (ou o kill switch do próximo start).
+    // MODELO FOREGROUND: a âncora inquebrável (setInterval 24h) mantém o
+    // launcher vivo. NÃO encerrar aqui — a sessão só termina pelo Ctrl+C
+    // (encerrarSessao), por SIGTERM/SIGBREAK ou se o servidor morrer.
   })().catch((err) => {
     console.error('✗ Erro inesperado ao iniciar:', err && err.message ? err.message : err);
     process.exit(1);

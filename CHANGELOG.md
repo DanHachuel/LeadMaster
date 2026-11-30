@@ -6,6 +6,40 @@ O formato é baseado no [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.
 A etiqueta visual de versão usa patch de dois dígitos (ex.: `0.1.00`); o registry NPM
 normaliza para a forma canônica (ex.: `0.1.0`).
 
+## [0.1.51] — 2026-11-30
+
+### Alterado
+
+- **Launcher de volta ao modelo VIVO/FOREGROUND (padrão PandaNews v0.6.12):**
+  a 0.1.48 havia tornado o launcher descartável (`child.unref()` + prompt
+  devolvido); o comportamento correto é o oposto — terminal preso, Ctrl+C
+  encerra tudo, `kill` apenas para zumbis. No `scripts/cli.mjs` (`cmdStart`):
+  - **`child.unref()` REMOVIDO** — o filho referenciado é parte da âncora;
+    `stdio: ['ignore', logFd, logFd]` + `fs.closeSync(logFd)` + `detached: true`
+    + `windowsHide: true` **mantidos** (logs em `backend.log`, sobrevive ao
+    fechamento forçado da janela);
+  - **âncora inquebrável:** `const keepAlive = setInterval(() => {}, 1000*60*60*24)`
+    (24h, sem unref) logo após o spawn;
+  - **`encerrarSessao` (SIGINT/SIGTERM/SIGBREAK):** limpa a âncora, mata a
+    árvore do Python (`matarArvoreProcesso`) e remove o lock;
+  - **mensagem final foreground:** "✅ LeadMaster rodando em foreground na
+    porta X... Para encerrar, pressione Ctrl+C." + `kill` citado apenas como
+    limpeza de zumbis;
+  - morte do servidor **após** o sucesso também encerra a sessão com aviso
+    (a âncora não segura sessão sem servidor).
+- **`start.bat` gerado pelo install:** volta a terminar com **`pause`** (a
+  janela fica legível após o Ctrl+C) em vez de `exit`.
+- **README.md:** Quick Start com "Ctrl+C encerra · fallback p/ zumbis: kill" e
+  diagrama de arquitetura corrigido.
+- **Dashboard:** aviso do modelo foreground ("Ctrl+C encerra o app; janela
+  fechada à força → kill para zumbis").
+- **AGENTS.md + skill `windows-runtime-guard`:** regra inviolável reescrita
+  para o modelo vivo — `child.unref()` agora é **PROIBIDO**, a âncora
+  `setInterval` 24h é **OBRIGATÓRIA** e ensinar Ctrl+C é obrigatório.
+- **Gates** (`test_launcher_protections.py`): falham se `unref()` voltar, se a
+  âncora/`encerrarSessao`/mensagem foreground desaparecerem ou se o `.bat`
+  trocar `pause` por `exit`. Suíte: **164 passed**.
+
 ## [0.1.50] — 2026-11-30
 
 ### Corrigido

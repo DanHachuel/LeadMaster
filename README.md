@@ -37,7 +37,7 @@ Para fixar uma versão específica, troque `@latest` por `@<versão>`
 | Preparar (deps Python + dados) | `npx @danhachuel/leadmaster install` |
 | **Iniciar (recomendado no Windows)** | **`<sua pasta>\start.bat`** |
 | Iniciar (alternativa) | `npx @danhachuel/leadmaster` (ou `... start`) |
-| **Encerrar** | `npx @danhachuel/leadmaster kill` (ou `... stop`) |
+| **Encerrar** | `Ctrl+C` no terminal · fallback p/ zumbis: `npx @danhachuel/leadmaster kill` |
 | Diagnóstico | `npx @danhachuel/leadmaster doctor` |
 | Ajuda / versão | `npx @danhachuel/leadmaster help` / `... version` |
 
@@ -111,7 +111,7 @@ npm run dev          # backend (uvicorn :8010, reload) + frontend (Vite :5055)
 npx @danhachuel/leadmaster
  └─ scripts/cli.mjs                 # launcher Node: instala deps, copia o runtime,
     │                               # mata instância anterior, sobe o uvicorn e prende
-    │                               # o terminal (stdio: 'inherit' + readline + Ctrl+C)
+    │                               # ancora setInterval 24h (sem unref) + Ctrl+C encerra pai e filho
     └─ <home>/.runtime/backend      # runtime permanente (nunca roda do cache do npx)
         └─ backend/main.py          # FastAPI: API REST + serving da UI (frontend/dist)
             ├─ services/storage.py      # JSON local — lock + escrita atômica (_write)

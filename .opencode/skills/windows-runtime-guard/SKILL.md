@@ -34,46 +34,47 @@ estável — o cache do `_npx` troca de hash a cada versão) e o `.bat` o execut
 **direto pelo node**, sem o npx no meio. **O npx deve ser usado APENAS para
 `install` ou atualização de versão.**
 
-## 1. Launcher (`scripts/cli.mjs`) — descartável, padrão PandaNews
+## 1. Launcher (`scripts/cli.mjs`) — VIVO/foreground, padrão PandaNews v0.6.12
 
-**É PROIBIDO tentar manter o terminal preso no Windows.** O launcher deve ser
-descartável (`child.unref()` + stdio em arquivo). O terminal SEMPRE devolverá
-o prompt, e isso é o comportamento esperado.
+O launcher é **VIVO**: o terminal fica preso exibindo os logs, o prompt só
+volta pelo **Ctrl+C**, e o `kill` é **apenas fallback** para zumbis (janela
+fechada à força). A âncora é um `setInterval` longo **sem `child.unref()`**.
 
-- **Spawn desacoplado:** o worker Python nasce com
-  **`stdio: ['ignore', logFd, logFd]`** (stdout/stderr vão direto para
+- **Spawn em arquivo + grupo próprio, filho REFERENCIADO:** o worker Python
+  nasce com **`stdio: ['ignore', logFd, logFd]`** (stdout/stderr em
   `<home>/storage/logs/backend.log` — nenhum pipe/inherit para o terminal),
-  `detached: true` (grupo de processos próprio: sobrevive ao pai e ao
-  fechamento da janela) e `windowsHide: true`. Após o spawn:
-  **`fs.closeSync(logFd)`** e **`child.unref()`** — o Node não espera pelo
-  filho.
-- **Zero keep-alive — PROIBIDOS no código:** `readline`, `setInterval`,
-  `http.createServer` (dummy server), `await new Promise(...)`,
-  `process.stdin.resume()`, `beforeExit`. Depois da mensagem de sucesso o
-  launcher encerra naturalmente.
+  `detached: true` (grupo próprio: sobrevive ao fechamento forçado da janela) e
+  `windowsHide: true`. Após o spawn: **`fs.closeSync(logFd)`** e
+  **`child.unref()` é PROIBIDO** — o filho referenciado é parte da âncora.
+- **Âncora inquebrável (OBRIGATÓRIA):** logo após o spawn,
+  `const keepAlive = setInterval(() => {}, 1000 * 60 * 60 * 24);` (24h, sem
+  unref) — segura o event loop independentemente do estado do stdin/PTY.
+  **PROIBIDOS no código:** `readline`, `http.createServer` (dummy server),
+  `await new Promise(...)`, `process.stdin.resume()`, `beforeExit`.
+- **Ctrl+C encerra pai E filho (OBRIGATÓRIO):** `encerrarSessao` (SIGINT/SIGTERM/
+  SIGBREAK) faz `clearInterval(keepAlive)`, mata a árvore do worker
+  (`matarArvoreProcesso` — `taskkill /T /F` no Windows) e remove o lock. Mensagem
+  final do `start`: foreground na porta X, caminho do log, "abra o navegador",
+  "Para encerrar, pressione Ctrl+C." e o `kill` citado só para zumbis.
+- **Morte do servidor após o sucesso também encerra a sessão** (com aviso e o
+  fim do `backend.log`) — a âncora não segura sessão sem servidor.
 - **Nunca fingir sucesso (obrigatório):**
   - **`child.on('error')`** no spawn — erro de subida do Python imprime
     "ERRO CRÍTICO AO INICIAR O PYTHON" com comando tentado, diretório e a dica
     do `doctor` + exit 1;
-  - **`child.on('exit')`** só age na janela de startup (`sucessoAnunciado`):
+  - **`child.on('exit')`** na janela de startup (`sucessoAnunciado` falso):
     crash do uvicorn imprime o motivo e as últimas linhas do `backend.log`;
-  - **`waitForHealth`** confere `/api/health` antes do ✅ — servidor que não
+  - **`waitForHealth`** confere `/api/health` antes do "✅" — servidor que não
     sobe mostra o fim do log + exit 1 (lock removido);
   - **verificação do runtime antes do spawn** (`<runtime>/backend/main.py`) com a
     mensagem acionável *"Runtime corrompido. Rode o comando install novamente"*;
   - `process.on('uncaughtException')` loga **e encerra com código 1**.
-- **Após o sucesso, a morte do Python NÃO está amarrada à do Node** — ele vive
-  até o `kill` (ou o kill switch do próximo start). Mensagem final do `start`:
-  background na porta X, caminho do log, "abra o navegador" e o comando
-  `npx --yes @danhachuel/leadmaster kill`. **Ensinar Ctrl+C é PROIBIDO.**
-- **Exit Trace:** `process.on('exit')` registra stack e código apenas em
-  encerramentos inesperados — saída com código 0 no `start` é o comportamento
-  DESENHADO (não é alarme).
-- **Proibidos:** `readline`, `setInterval`, `http.createServer`,
-  `await new Promise`, `stdin.resume()`, `beforeExit`, `detached: false` e
-  remover o `child.unref()`.
-- Existe o gate de regressão `backend/tests/test_launcher_protections.py` que falha se
-  qualquer uma dessas regras desaparecer ou se um proibido voltar.
+- **Exit Trace** (`process.on('exit')`) registra stack e código em
+  encerramentos inesperados; código 0 no `start` é o comportamento DESENHADO
+  (Ctrl+C) e não é alarme.
+- **start.bat** gerado pelo install roda o launcher DIRETO pelo node (sem npx
+  no meio) e termina com **`pause`** (janela legável após o Ctrl+C) — nunca
+  `exit`.
 
 ## 2. Subprocessos Python
 

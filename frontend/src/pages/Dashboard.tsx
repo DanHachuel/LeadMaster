@@ -42,13 +42,15 @@ export function Dashboard({ nomeUsuario }: { nomeUsuario: string }) {
             </span>
           )}
         </div>
-        {/* Modelo descartável (padrão PandaNews): o terminal devolve o prompt e
-            o servidor fica no ar; encerrar só com o comando kill. */}
+        {/* Modelo vivo/foreground (padrao PandaNews v0.6.12): o terminal fica preso
+            exibindo os logs; Ctrl+C encerra. Janela fechada a forca deixa o
+            servidor no ar - use o kill para limpar processos zumbis. */}
         <p className="mt-1.5 text-xs text-gray-400">
           <i className="fas fa-terminal mr-1" />
-          O servidor roda em <strong>background</strong> — o terminal devolve o prompt e o LeadMaster continua no ar
-          (sobrevive ao fechamento da janela). Os logs ficam em <code className="bg-gray-100 rounded px-1 py-0.5 text-[11px]">storage/logs/backend.log</code>; para
-          encerrar: <code className="bg-gray-100 rounded px-1 py-0.5 text-[11px]">npx --yes @danhachuel/leadmaster kill</code>
+          O servidor roda em <strong>foreground</strong> — o terminal fica preso exibindo os logs e
+          <strong> Ctrl+C</strong> encerra o app. Se a janela for fechada à força, o servidor continua no ar; use{' '}
+          <code className="bg-gray-100 rounded px-1 py-0.5 text-[11px]">npx --yes @danhachuel/leadmaster kill</code>{' '}
+          para limpar processos zumbis. Logs: <code className="bg-gray-100 rounded px-1 py-0.5 text-[11px]">storage/logs/backend.log</code>
         </p>
       </div>
 
