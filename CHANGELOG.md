@@ -6,6 +6,37 @@ O formato é baseado no [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.
 A etiqueta visual de versão usa patch de dois dígitos (ex.: `0.1.00`); o registry NPM
 normaliza para a forma canônica (ex.: `0.1.0`).
 
+## [0.1.50] — 2026-11-30
+
+### Corrigido
+
+- **Funil de Prospecção tinha largura dependente da quantidade — agora o
+  formato é FIXO (fim da barra minúscula e do texto quebrado):**
+  `Funil.tsx` calculava a largura de cada fatia a partir da quantidade
+  (`pct = quantidade / base * 100` aplicado via `style={{ width }}`), então
+  quando a quantidade caía (ex.: 21 → 2) a barra encolhia e o texto quebrava
+  em várias linhas.
+  - **larguras fixas e decrescentes por etapa** (`LARGURAS_ETAPAS`), todas
+    centralizadas com `mx-auto`:
+    `w-full max-w-3xl` (Leads) → `w-[80%] max-w-2xl` (Em Contato) →
+    `w-[60%] max-w-xl` (Proposta) → `w-[40%] max-w-md` (Fechado);
+  - **a quantidade nunca mais altera o desenho** — ela é apenas um número
+    informativo dentro da fatia (`Leads • 21`); 2 leads e 21 leads têm
+    exatamente a mesma forma;
+  - **texto em linha única** (`whitespace-nowrap`), blocos com
+    `flex items-center justify-center`, altura `h-16` e `gap-2` — o ícone de
+    aviso do gargalo e o rótulo ficam centralizados vertical e horizontalmente;
+  - **gargalo** continua destacado em laranja/vermelho
+    (`from-orange-500 to-red-500` + anel vermelho) **sem afetar as larguras
+    fixas**;
+  - **etapas com 0 leads** aparecem normalmente no formato fixo exibindo
+    "• 0" — o funil não desaparece mais quando está vazio (a chamada para
+    prospectar continua acima dele).
+  - Correção de concordância no alerta de gargalo ("revisar o abordagem" →
+    "revisar a abordagem").
+- **Build validado:** `npm run build` (tsc + vite) limpo; suíte de testes do
+  funil (`test_funnel_routes.py`) — 4 passed.
+
 ## [0.1.49] — 2026-11-30
 
 ### Adicionado

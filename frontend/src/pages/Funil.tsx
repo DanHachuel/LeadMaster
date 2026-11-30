@@ -22,11 +22,26 @@ interface FunilDados {
 }
 
 /**
+ * Larguras fixas de cada fatia (formato clássico de funil): decrescentes e
+ * centralizadas. A quantidade de leads NUNCA altera a largura — ela é apenas
+ * um número informativo dentro da fatia. Assim, 2 leads e 21 leads têm exatamente
+ * o mesmo desenho.
+ */
+const LARGURAS_ETAPAS = [
+  'w-full max-w-3xl',
+  'w-[80%] max-w-2xl',
+  'w-[60%] max-w-xl',
+  'w-[40%] max-w-md',
+];
+
+/**
  * Funil de Prospecção — visão macro de conversão entre as etapas do CRM.
  * Sem filtros (Lei de Hick): é "bater o olho e entender". O gargalo (maior
  * queda entre etapas) é destacado em vermelho/laranja com ícone de aviso (von
- * Restorff); funil vazio mostra barra zerada com chamada para prospectar
- * (Zeigarnik).
+ * Restorff). As fatias têm largura FIXA por etapa: a quantidade nunca altera o
+ * desenho (só vira texto) — um funil com 2 leads tem a mesma forma de um com
+ * 21. Sem leads, a chamada para prospectar aparece acima (Zeigarnik) e as
+ * fatias seguem visíveis com "• 0".
  */
 export function Funil() {
   const { toast } = useToast();
@@ -46,7 +61,6 @@ export function Funil() {
 
   const total = dados?.etapas?.[0]?.quantidade ?? 0;
   const vazio = total === 0;
-  const base = Math.max(total, 1);
 
   return (
     <div className="space-y-6 max-w-5xl">
@@ -57,7 +71,9 @@ export function Funil() {
         </button>
       </div>
 
-      {/* Funil vazio (Zeigarnik) */}
+      {/* Chamada para prospectar quando não há leads (Zeigarnik) — o funil
+          abaixo continua visível: quantidade 0 não esconde nem deforma o
+          desenho. */}
       {vazio && (
         <div className="bg-white rounded-xl shadow-sm border border-dashed border-gray-200 p-10 text-center space-y-4">
           <i className="fas fa-filter text-3xl text-gray-200 block" />
@@ -71,7 +87,7 @@ export function Funil() {
         </div>
       )}
 
-      {dados && !vazio && (
+      {dados && (
         <>
           {/* Alerta de gargalo (von Restorff) */}
           {dados.gargalo && (
@@ -79,7 +95,7 @@ export function Funil() {
               <span className="text-2xl">⚠️</span>
               <p className="text-sm text-red-700">
                 <strong>Gargalo:</strong> muitos leads param em <strong>"{dados.gargalo}"</strong> —
-                vale revisar o abordagem ou o tempo de resposta nessa etapa.
+                vale revisar a abordagem ou o tempo de resposta nessa etapa.
               </p>
             </div>
           )}
@@ -87,24 +103,28 @@ export function Funil() {
           {/* Funil em CSS puro: fatias com larguras decrescentes */}
           <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-8 flex flex-col items-center gap-2">
             {dados.etapas.map((etapa, i) => {
-              const pct = Math.max((etapa.quantidade / base) * 100, 8);
+              // Formato fixo por etapa: a quantidade NUNCA altera a largura da
+              // fatia (só vira texto) — 2 leads e 21 leads têm o mesmo desenho.
+              const largura = LARGURAS_ETAPAS[i] ?? 'w-[25%] max-w-sm';
               const ehGargalo = dados.gargalo === etapa.nome;
               return (
                 <div key={etapa.nome} className="w-full flex flex-col items-center">
                   <div
                     className={cn(
-                      'h-14 rounded-lg flex items-center justify-center text-white text-sm font-semibold transition-all',
+                      'mx-auto h-16 px-3 rounded-lg flex items-center justify-center gap-2 text-white text-sm font-semibold transition-colors',
+                      largura,
                       ehGargalo
                         ? 'bg-gradient-to-r from-orange-500 to-red-500 ring-2 ring-red-300'
                         : i % 2 === 0
                           ? 'bg-gradient-to-r from-indigo-500 to-purple-500'
                           : 'bg-gradient-to-r from-indigo-400 to-purple-400',
                     )}
-                    style={{ width: `${pct}%` }}
                     title={ehGargalo ? 'Etapa gargalo do funil' : etapa.nome}
                   >
-                    {ehGargalo && <span className="mr-2">⚠️</span>}
-                    {etapa.nome} · {etapa.quantidade}
+                    {ehGargalo && <span aria-hidden="true">⚠️</span>}
+                    <span className="whitespace-nowrap">
+                      {etapa.nome} • {etapa.quantidade}
+                    </span>
                   </div>
                   {i < dados.etapas.length - 1 && <i className="fas fa-chevron-down text-gray-200 my-0.5" />}
                 </div>
