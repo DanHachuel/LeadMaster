@@ -147,7 +147,7 @@ def extrair_instagram(profile_url: str, limit: int = 10) -> dict:
 # ---------------------------------------------------------------------------
 
 # Placeholder do provedor de busca: enquanto a URL em Ferramentas → Extratores
-# for este valor, o extrator trabalha em modo MOCK (5–10 empresas fictícias) —
+# for este valor, o extrator trabalha em modo MOCK (até 100 empresas fictícias) —
 # estabilidade e anti-bloqueio nesta fase. URL diferente = provedor real.
 CNPJ_PROVEDOR_PADRAO = "https://api.opencnpj.org"
 CNPJ_API_PADRAO = "https://brasilapi.com.br/api/cnpj/v1"
@@ -268,14 +268,15 @@ _CIDADES_MOCK = ["São Paulo", "Campinas", "Santos", "Ribeirão Preto", "Sorocab
 
 
 def gerar_mock_cnpj(cnae: str, uf: str, limit: int = 10) -> list:
-    """Gera 5 a 10 empresas fictícias (leads B2B) por CNAE + UF para teste.
+    """Gera até 100 empresas fictícias (leads B2B) por CNAE + UF para teste.
 
     Usado enquanto o provedor de busca por CNAE não estiver configurado com uma
     URL real em Ferramentas → Extratores — evita bloqueios e garante
     estabilidade nesta fase. Com provedor real configurado, `buscar_cnpj_cnae`
     é usada no lugar (degradação graciosa para mock em falha/rate-limit).
+    O teto de 100 evita travar o servidor se o usuário pedir 1.000.000.
     """
-    quantidade = max(5, min(int(limit or 10), 10))
+    quantidade = max(5, min(int(limit or 10), 100))
     uf = (uf or "SP").strip().upper()[:2]
     cnae_limpo = _so_digitos(cnae)
     cnae_fmt = (cnae or "").strip() or (f"{cnae_limpo[:4]}-{cnae_limpo[4:5]}/{cnae_limpo[5:]}" if cnae_limpo else "6201-5/00")
@@ -283,7 +284,7 @@ def gerar_mock_cnpj(cnae: str, uf: str, limit: int = 10) -> list:
     for i in range(quantidade):
         fantasia = f"{_FANTASIAS_MOCK[i % len(_FANTASIAS_MOCK)]} {_SUFIXOS_MOCK[i % len(_SUFIXOS_MOCK)]}"
         raiz = 10_000_000 + i * 1_373
-        ordem = f"{raiz:08d}0001{10 + i:02d}"
+        ordem = f"{raiz:08d}0001{10 + (i % 90):02d}"
         cnpj = f"{ordem[:2]}.{ordem[2:5]}.{ordem[5:8]}/{ordem[8:12]}-{ordem[12:]}"
         ddd = 11 + (i * 7) % 88
         capital = round(50_000 + i * 137_500, -3)
@@ -351,13 +352,14 @@ _PREFIXOS_MOCK = ["Pizzaria", "Restaurante", "Lanches", "Comida", "Marmitaria"]
 
 
 def gerar_mock_maps(keyword: str, location: str, limit: int = 10) -> list:
-    """Gera 5 a 10 leads fictícios do Google Maps para teste inicial.
+    """Gera até 100 leads fictícios do Google Maps para teste inicial.
 
     Usado quando o scraper real (gosom/google-maps-scraper) não está configurado
     — evita bloqueios de IP nos primeiros testes. Quando o CLI está configurado,
     `extrair_google_maps` (com flags de isolamento) é usada no lugar.
+    O teto de 100 evita travar o servidor se o usuário pedir 1.000.000.
     """
-    quantidade = max(5, min(int(limit or 10), 10))
+    quantidade = max(5, min(int(limit or 10), 100))
     leads = []
     for i in range(quantidade):
         primeiro = _NOMES_MOCK[i % len(_NOMES_MOCK)]
@@ -370,7 +372,7 @@ def gerar_mock_maps(keyword: str, location: str, limit: int = 10) -> list:
             {
                 "nome": nome,
                 "telefone": telefone,
-                "email": f"contato@{slug}.com.br",
+                "email": f"contato@{slug}{i + 1}.com.br",
                 "fonte": "Google Maps",
                 "etapa": "leads",
                 "empresa": nome,
@@ -397,13 +399,14 @@ _PRIMEIROS_MOCK = ["Juliana", "Rafael", "Carolina", "Pedro", "Beatriz", "Thiago"
 
 
 def gerar_mock_instagram(profile_url: str, limit: int = 10) -> list:
-    """Gera 5 a 10 leads fictícios de seguidores do Instagram para teste.
+    """Gera até 100 leads fictícios de seguidores do Instagram para teste.
 
     Usado quando o igmapper (lucasoal/igmapper) não está configurado — evita
     bloqueios de conta nos primeiros testes. Com o CLI configurado em
     Ferramentas, `extrair_instagram` (com flags de isolamento) é usada no lugar.
+    O teto de 100 evita travar o servidor se o usuário pedir 1.000.000.
     """
-    quantidade = max(5, min(int(limit or 10), 10))
+    quantidade = max(5, min(int(limit or 10), 100))
     perfil = (profile_url or "").rstrip("/").split("/")[-1] or "perfil"
     leads = []
     for i in range(quantidade):
@@ -415,7 +418,7 @@ def gerar_mock_instagram(profile_url: str, limit: int = 10) -> list:
             {
                 "nome": nome,
                 "telefone": telefone,
-                "email": f"{handle}@gmail.com",
+                "email": f"{handle}{i + 1}@gmail.com",
                 "fonte": "Instagram",
                 "etapa": "leads",
                 "empresa": nome,

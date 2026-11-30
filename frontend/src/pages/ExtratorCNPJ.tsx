@@ -25,7 +25,7 @@ export function ExtratorCNPJ() {
 
   const [cnae, setCnae] = useState('');
   const [uf, setUf] = useState('SP');
-  const [limit, setLimit] = useState(10);
+  const [limit, setLimit] = useState(50);
   const [porte, setPorte] = useState('');
   const [capitalMinimo, setCapitalMinimo] = useState(0);
   const [extraindo, setExtraindo] = useState(false);
@@ -94,7 +94,7 @@ export function ExtratorCNPJ() {
         <div className="flex items-center justify-between flex-wrap gap-2">
           <p className="text-sm text-gray-500">
             Busque empresas por CNAE e estado. Sem provedor configurado, o LeadMaster gera
-            <strong> dados mockados (5–10 empresas)</strong> para teste — sem risco de bloqueio.
+            <strong> dados mockados (até 100 empresas)</strong> para teste — sem risco de bloqueio.
           </p>
           <span className="text-xs shrink-0 text-gray-400">
             <i className="fas fa-shield-halved mr-1" /> dados B2B
@@ -126,15 +126,21 @@ export function ExtratorCNPJ() {
             </select>
           </div>
           <div>
-            <label className="block text-xs font-medium text-gray-500 mb-1">Quantidade: {limit}</label>
+            <label className="block text-xs font-medium text-gray-500 mb-1">Quantidade de empresas *</label>
             <input
-              type="range"
-              min={5}
-              max={10}
+              type="number"
+              min={1}
+              max={1000000}
               value={limit}
-              onChange={(e) => setLimit(Number(e.target.value))}
-              className="w-full accent-indigo-500 mt-2"
+              onChange={(e) => {
+                const v = e.target.valueAsNumber;
+                setLimit(Number.isFinite(v) ? Math.min(Math.max(Math.round(v), 1), 1_000_000) : 1);
+              }}
+              className="w-full px-3 py-2.5 text-sm border border-gray-200 rounded-lg focus:ring-2 focus:ring-indigo-400 outline-none"
             />
+            <p className="mt-1 text-[11px] text-gray-400">
+              O sistema buscará até o limite definido ou o total encontrado (o que for menor).
+            </p>
           </div>
         </div>
 

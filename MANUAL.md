@@ -77,7 +77,7 @@ ferramenta (baixadas no GitHub):
 | Instagram | `lucasoal/igmapper` | existe extração **real** de seguidores |
 | CNPJ (busca) | URL do provedor (ex.: OpenCNPJ) | busca de empresas de verdade |
 
-- Sem configurar, os extratores funcionam em **modo mock**: geram 5–10
+- Sem configurar, os extratores funcionam em **modo mock**: geram até 100
   registros fictícios — ideal para você conhecer o fluxo sem bloquear contas.
 - Os campos de **timeout** limitam quanto tempo cada extração pode levar.
 - **Regra de ouro:** scraper configurado que falha mostra erro claro e **não**
@@ -150,7 +150,7 @@ destaque, barra de progresso durante a extração e tabela de resultados.
 | **Instagram** | URL do perfil | seguidores com @username |
 | **CNPJ** | CNAE (ex.: `6201-5/01`) + UF | empresa, CNPJ, telefone, cidade |
 
-- **Modo mock (padrão)**: sem ferramenta configurada, gera 5–10 registros
+- **Modo mock (padrão)**: sem ferramenta configurada, gera até 100 registros
   fictícios marcados com a fonte ("Google Maps", "Instagram", "CNPJ") para
   você testar o fluxo sem bloquear contas.
 - **Modo real**: com o executável/provedor configurado em Ferramentas, a

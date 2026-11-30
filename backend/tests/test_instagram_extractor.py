@@ -1,6 +1,6 @@
 """Testes do Extrator de Leads (Instagram) — POST /api/extractors/instagram.
 
-Sem igmapper configurado, a rota gera mock (5–10 leads) e persiste em
+Sem igmapper configurado, a rota gera mock (até 100 leads) e persiste em
 leads.json na coluna "Novos Leads". LEADMASTER_HOME em diretório temporário.
 """
 
@@ -44,6 +44,47 @@ def test_limit_respeitado(client):
     )
     assert r.status_code == 201
     assert len(r.json()["importados"]) == 6
+
+
+def test_mock_limitado_a_100_com_aviso(client):
+    # Limite grande em modo mock: nunca trava o servidor — 100 leads + aviso.
+    r = client.post(
+        "/api/extractors/instagram",
+        json={"profile_url": "https://instagram.com/nike", "limit": 5000},
+    )
+    assert r.status_code == 201
+    corpo = r.json()
+    assert corpo["origem"] == "mock"
+    assert len(corpo["importados"]) == 100
+    assert "mock" in corpo["aviso"].lower()
+    assert "5000" in corpo["aviso"]
+
+
+def test_limite_fora_da_faixa_422(client):
+    base = {"profile_url": "https://instagram.com/nike"}
+    assert client.post("/api/extractors/instagram", json={**base, "limit": 0}).status_code == 422
+    assert client.post("/api/extractors/instagram", json={**base, "limit": -3}).status_code == 422
+    assert client.post("/api/extractors/instagram", json={**base, "limit": 1_000_001}).status_code == 422
+
+
+def test_limite_minimo_aceito(client):
+    r = client.post(
+        "/api/extractors/instagram",
+        json={"profile_url": "https://instagram.com/nike", "limit": 1},
+    )
+    assert r.status_code == 201
+
+
+def test_limite_maximo_aceito(client):
+    # 1.000.000 é aceito pela API; o mock tem teto próprio de 100.
+    r = client.post(
+        "/api/extractors/instagram",
+        json={"profile_url": "https://instagram.com/nike", "limit": 1_000_000},
+    )
+    assert r.status_code == 201
+    corpo = r.json()
+    assert len(corpo["importados"]) == 100
+    assert "mock" in corpo["aviso"].lower()
 
 
 def test_payload_invalido(client):

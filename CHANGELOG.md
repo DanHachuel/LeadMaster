@@ -6,6 +6,35 @@ O formato é baseado no [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.
 A etiqueta visual de versão usa patch de dois dígitos (ex.: `0.1.00`); o registry NPM
 normaliza para a forma canônica (ex.: `0.1.0`).
 
+## [0.1.49] — 2026-11-30
+
+### Adicionado
+
+- **Extratores: limite de até 1.000.000 de leads (fim do slider ridículo de 5–10):**
+  - **Frontend** (`ExtratorMaps.tsx`, `ExtratorInstagram.tsx`, `ExtratorCNPJ.tsx`):
+    o `<input type="range">` (5–10) foi substituído por `<input type="number">`
+    com **padrão 50**, mínimo 1 e máximo 1.000.000, aceitando digitação direta
+    (com clamp automático na digitação) e o aviso *"O sistema buscará até o
+    limite definido ou o total encontrado (o que for menor)."*; o texto de
+    mock dos cartões passa a dizer "até 100".
+  - **Backend:** `MapsExtractIn.limit`, `InstagramExtractIn.limit`,
+    `CnpjExtractIn.limit` e `CnpjSearchIn.quantidade` validados com
+    `ge=1, le=1_000_000` — valor negativo ou acima de 1.000.000 retorna
+    **422**; o teto artificial de 500 resultados do scraper real do Maps foi
+    removido (o scraper real agora tenta buscar exatamente o limite pedido).
+  - **Modo mock à prova de travamento:** os geradores de mock
+    (`gerar_mock_maps`, `gerar_mock_instagram`, `gerar_mock_cnpj`) geram no
+    máximo **100** leads (`min(limit, 100)`) e as rotas devolvem o campo
+    `aviso` explicando *"Modo mock: gerados N leads de teste (limite
+    solicitado: X). Configure o scraper/provedor real em Ferramentas →''
+    Extratores para extrair mais."* — pedir 1.000.000 no mock nunca trava o
+    servidor. E-mails mock com índice único (dedup por telefone/e-mail não
+    descarta mais leads) e CNPJ mock sempre com 14 dígitos.
+- **12 novos testes pytest** (maps/instagram/cnpj): mock com limite 5000 →
+  100 leads + aviso; extremos válidos (1 e 1.000.000) aceitos; fora da faixa
+  (0, negativo, 1.000.001) → 422. Suíte completa: **164 passed**.
+- **MANUAL.md:** contagens do modo mock corrigidas (até 100 registros).
+
 ## [0.1.48] — 2026-11-23
 
 ### Alterado (refatoração crítica de arquitetura — solução definitiva)

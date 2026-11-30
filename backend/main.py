@@ -124,12 +124,12 @@ class InstagramIn(BaseModel):
 class MapsExtractIn(BaseModel):
     keyword: str = Field(min_length=2)
     location: str = Field(min_length=2)
-    limit: int = 10
+    limit: int = Field(default=10, ge=1, le=1_000_000)
 
 
 class InstagramExtractIn(BaseModel):
     profile_url: str = Field(min_length=6)
-    limit: int = 10
+    limit: int = Field(default=10, ge=1, le=1_000_000)
 
 
 class CnpjIn(BaseModel):
@@ -139,13 +139,13 @@ class CnpjIn(BaseModel):
 class CnpjSearchIn(BaseModel):
     cnae: str = Field(min_length=2)
     uf: str = Field(min_length=2)
-    quantidade: int = 20
+    quantidade: int = Field(default=20, ge=1, le=1_000_000)
 
 
 class CnpjExtractIn(BaseModel):
     cnae: str = Field(min_length=2)
     uf: str = Field(min_length=2)
-    limit: int = 10
+    limit: int = Field(default=10, ge=1, le=1_000_000)
 
 
 class ChatIn(BaseModel):
@@ -660,6 +660,11 @@ def extrair_instagram_endpoint(dados: InstagramExtractIn):
 
     if not leads:
         leads = extractors.gerar_mock_instagram(dados.profile_url, dados.limit)
+        if len(leads) < dados.limit:
+            aviso = (
+                f"Modo mock: gerados {len(leads)} leads de teste (limite solicitado: {dados.limit}). "
+                "Configure o igmapper em Ferramentas → Extratores para extrair mais."
+            )
 
     importados = storage.import_leads(leads)
     return {
@@ -701,6 +706,11 @@ def extrair_cnpj_endpoint(dados: CnpjExtractIn):
 
     if not leads:
         leads = extractors.gerar_mock_cnpj(dados.cnae, dados.uf, dados.limit)
+        if len(leads) < dados.limit:
+            aviso = (
+                f"Modo mock: gerados {len(leads)} empresas de teste (limite solicitado: {dados.limit}). "
+                "Configure o provedor de busca em Ferramentas → Extratores para extrair mais."
+            )
 
     importados = storage.import_leads(leads)
     return {
@@ -724,7 +734,9 @@ def extrair_maps(dados: MapsExtractIn):
     """
     conf = storage.get_config()["extratores"]
     cli = conf.get("google_maps_cli", "")
-    max_resultados = max(1, min(dados.limit, 500))
+    # Sem teto artificial: o scraper real tenta buscar exatamente o limite
+    # pedido (até 1.000.000, validado pelo modelo); o mock tem teto próprio.
+    max_resultados = max(1, dados.limit)
 
     origem = "mock"
     aviso = ""
@@ -744,6 +756,11 @@ def extrair_maps(dados: MapsExtractIn):
 
     if not leads:
         leads = extractors.gerar_mock_maps(dados.keyword, dados.location, dados.limit)
+        if len(leads) < dados.limit:
+            aviso = (
+                f"Modo mock: gerados {len(leads)} leads de teste (limite solicitado: {dados.limit}). "
+                "Configure o scraper em Ferramentas → Extratores para extrair mais."
+            )
 
     importados = storage.import_leads(leads)
     return {

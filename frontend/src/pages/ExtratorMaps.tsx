@@ -18,7 +18,7 @@ export function ExtratorMaps() {
 
   const [keyword, setKeyword] = useState('');
   const [location, setLocation] = useState('');
-  const [limit, setLimit] = useState(10);
+  const [limit, setLimit] = useState(50);
   const [raio, setRaio] = useState(5);
   const [apenasAvaliados, setApenasAvaliados] = useState(false);
   const [extraindo, setExtraindo] = useState(false);
@@ -64,7 +64,7 @@ export function ExtratorMaps() {
         <div className="flex items-center justify-between flex-wrap gap-2">
           <p className="text-sm text-gray-500">
             Busque empresas por palavra-chave e localização. Sem scraper configurado, o LeadMaster gera
-            <strong> dados mockados (5–10 leads)</strong> para teste — sem risco de bloqueio de IP.
+            <strong> dados mockados (até 100 leads)</strong> para teste — sem risco de bloqueio de IP.
           </p>
           <span className="text-xs shrink-0 text-gray-400">
             <i className="fas fa-shield-halved mr-1" /> dados públicos
@@ -91,15 +91,21 @@ export function ExtratorMaps() {
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-gray-500 mb-1">Quantidade: {limit}</label>
+            <label className="block text-xs font-medium text-gray-500 mb-1">Quantidade de leads *</label>
             <input
-              type="range"
-              min={5}
-              max={10}
+              type="number"
+              min={1}
+              max={1000000}
               value={limit}
-              onChange={(e) => setLimit(Number(e.target.value))}
-              className="w-full accent-indigo-500 mt-2"
+              onChange={(e) => {
+                const v = e.target.valueAsNumber;
+                setLimit(Number.isFinite(v) ? Math.min(Math.max(Math.round(v), 1), 1_000_000) : 1);
+              }}
+              className="w-full px-3 py-2.5 text-sm border border-gray-200 rounded-lg focus:ring-2 focus:ring-indigo-400 outline-none"
             />
+            <p className="mt-1 text-[11px] text-gray-400">
+              O sistema buscará até o limite definido ou o total encontrado (o que for menor).
+            </p>
           </div>
         </div>
 
