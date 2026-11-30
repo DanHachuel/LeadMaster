@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { api } from '../lib/api';
 import type { AppConfig } from '../lib/types';
 import { Accordion } from '../components/Accordion';
@@ -16,6 +17,7 @@ export function Ferramentas({ onConfigSalva }: { onConfigSalva?: (config: AppCon
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [salvando, setSalvando] = useState(false);
   const [testando, setTestando] = useState('');
+  const [baixando, setBaixando] = useState(false);
 
   const carregar = useCallback(async () => {
     const c = await api.config.obter();
@@ -25,6 +27,31 @@ export function Ferramentas({ onConfigSalva }: { onConfigSalva?: (config: AppCon
   useEffect(() => {
     carregar().catch((e) => toast('erro', e.message));
   }, [carregar, toast]);
+
+  // Status automático das ferramentas dos extratores (vem da API; polling
+  // leve enquanto o painel está aberto — react-state-guard).
+  const { data: scrapers, refetch: recarregarScrapers } = useQuery({
+    queryKey: ['scrapers-status'],
+    queryFn: () => api.tools.scrapersStatus(),
+    refetchInterval: 15000,
+  });
+
+  const baixarFerramentas = async () => {
+    setBaixando(true);
+    try {
+      const r = await api.tools.instalarScrapers();
+      await recarregarScrapers();
+      if (r.maps && r.instagram) {
+        toast('sucesso', 'Ferramentas instaladas — os extratores reais estão prontos.');
+      } else {
+        toast('erro', r.aviso || 'Não foi possível instalar as ferramentas — o modo mock continua ativo.');
+      }
+    } catch (e) {
+      toast('erro', e instanceof Error ? e.message : 'Falha ao baixar as ferramentas.');
+    } finally {
+      setBaixando(false);
+    }
+  };
 
   if (!config) {
     return (
@@ -83,23 +110,42 @@ export function Ferramentas({ onConfigSalva }: { onConfigSalva?: (config: AppCon
         <AcaoTestar rotulo="Testar conexão LLM" carregando={testando === 'llm'} onClick={testarLlm} />
       </Cartao>
 
-      {/* Extratores */}
+      {/* Extratores — instalação automática dos scrapers (sem configuração manual) */}
       <Cartao titulo="Extratores de leads" icone="fas fa-magnifying-glass-location">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <Campo
-            rotulo="Google Maps Scraper — binário"
-            valor={config.extratores.google_maps_cli}
-            onChange={(v) => atualizar((c) => { c.extratores.google_maps_cli = v; })}
-            placeholder="C:\ferramentas\google-maps-scraper.exe"
-          />
-          <Campo
-            rotulo="igmapper — binário"
-            valor={config.extratores.igmapper_cli}
-            onChange={(v) => atualizar((c) => { c.extratores.igmapper_cli = v; })}
-            placeholder="Caminho do CLI igmapper"
-          />
+        <div className="flex flex-wrap items-center gap-3">
+          <StatusFerramenta rotulo="Google Maps Scraper" instalado={!!scrapers?.maps} />
+          <StatusFerramenta rotulo="igmapper (Instagram)" instalado={!!scrapers?.instagram} />
+          {(!scrapers?.maps || !scrapers?.instagram) && (
+            <button
+              onClick={baixarFerramentas}
+              disabled={baixando}
+              className="px-5 py-2 text-xs font-medium text-white bg-gradient-to-r from-indigo-500 to-purple-500 rounded-lg hover:opacity-90 transition disabled:opacity-60 shadow-sm"
+            >
+              <i className={cn('fas fa-download mr-2', baixando && 'fa-spin')} />
+              {baixando ? 'Baixando...' : 'Baixar Ferramentas Agora'}
+            </button>
+          )}
         </div>
-        <Accordion titulo="Argumentos dos scrapers (templates)" icone="fas fa-terminal">
+        <p className="text-[11px] text-gray-400">
+          Instalação automática: o comando <code className="bg-gray-100 rounded px-1">install</code> já baixa essas
+          ferramentas. Sem elas, os extratores funcionam em modo mock (dados de teste) — a extração real é ativada
+          sozinha assim que as ferramentas estão instaladas.
+        </p>
+        <Accordion titulo="Configurações avançadas dos scrapers" icone="fas fa-sliders">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <Campo
+              rotulo="Google Maps Scraper — binário customizado (opcional)"
+              valor={config.extratores.google_maps_cli}
+              onChange={(v) => atualizar((c) => { c.extratores.google_maps_cli = v; })}
+              placeholder="Vazio = binário instalado automaticamente"
+            />
+            <Campo
+              rotulo="igmapper — CLI customizada (opcional)"
+              valor={config.extratores.igmapper_cli}
+              onChange={(v) => atualizar((c) => { c.extratores.igmapper_cli = v; })}
+              placeholder="Vazio = biblioteca igmapper (pip)"
+            />
+          </div>
           <AreaTexto
             rotulo="Google Maps — template de argumentos"
             valor={config.extratores.google_maps_args}
@@ -107,7 +153,7 @@ export function Ferramentas({ onConfigSalva }: { onConfigSalva?: (config: AppCon
             linhas={2}
           />
           <AreaTexto
-            rotulo="igmapper — template de argumentos"
+            rotulo="igmapper — template de argumentos (CLI customizada)"
             valor={config.extratores.igmapper_args}
             onChange={(v) => atualizar((c) => { c.extratores.igmapper_args = v; })}
             linhas={2}
@@ -367,6 +413,23 @@ function AreaTexto({
         rows={linhas}
         className="w-full px-3 py-2 text-xs font-mono border border-gray-200 rounded-lg focus:ring-2 focus:ring-indigo-400 outline-none"
       />
+    </div>
+  );
+}
+
+function StatusFerramenta({ rotulo, instalado }: { rotulo: string; instalado: boolean }) {
+  // Status automático vindo da API (von Restorff: verde/vermelho direto).
+  return (
+    <div
+      className={cn(
+        'flex items-center gap-2 rounded-lg border px-3 py-2 text-sm',
+        instalado ? 'border-green-200 bg-green-50 text-green-700' : 'border-red-200 bg-red-50 text-red-700',
+      )}
+    >
+      <i className={instalado ? 'fas fa-circle-check' : 'fas fa-circle-xmark'} />
+      <span>
+        {rotulo}: {instalado ? 'Instalado' : 'Não instalado'}
+      </span>
     </div>
   );
 }

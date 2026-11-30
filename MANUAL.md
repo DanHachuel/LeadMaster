@@ -68,17 +68,22 @@ Tela **Ferramentas** — o painel de controle do app. Tudo é salvo em
 
 ### 2.3 Extratores (scrapers)
 
-Em *Ferramentas → Extratores*, informe o **caminho do executável** de cada
-ferramenta (baixadas no GitHub):
+As ferramentas dos extratores são **instaladas automaticamente** pelo comando
+`install` (download do binário do Google Maps Scraper e da biblioteca igmapper)
+— nada de caminho manual. Em *Ferramentas → Extratores* você só acompanha o
+status de cada uma:
 
-| Extrator | Ferramenta | O que muda ao configurar |
+| Extrator | Ferramenta | O que muda ao instalar |
 |---|---|---|
 | Google Maps | `gosom/google-maps-scraper` | existe extração **real** em vez de dados de teste |
-| Instagram | `lucasoal/igmapper` | existe extração **real** de seguidores |
+| Instagram | `lucasoal/igmapper` | existe extração **real** do perfil e da audiência engajada |
 | CNPJ (busca) | URL do provedor (ex.: OpenCNPJ) | busca de empresas de verdade |
 
-- Sem configurar, os extratores funcionam em **modo mock**: geram até 100
-  registros fictícios — ideal para você conhecer o fluxo sem bloquear contas.
+- **Status automático:** ✅ Instalado / ❌ Não instalado, com o botão **Baixar
+  Ferramentas Agora** para reinstalar quando precisar (ex.: ficou offline no
+  install).
+- Sem ferramenta instalada, os extratores funcionam em **modo mock**: geram até
+  100 registros fictícios — ideal para você conhecer o fluxo sem bloquear contas.
 - Os campos de **timeout** limitam quanto tempo cada extração pode levar.
 - **Regra de ouro:** scraper configurado que falha mostra erro claro e **não**
   salva dados — nunca "mock disfarçado".

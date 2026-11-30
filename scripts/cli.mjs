@@ -4,7 +4,8 @@
  * Launcher oficial do pacote NPM (@danhachuel/leadmaster).
  *
  * Comandos:
- *   install  Prepara a pasta de dados (home) e instala as dependências Python.
+ *   install  Prepara a pasta de dados (home), instala as dependências Python e
+ *            baixa automaticamente as ferramentas dos extratores (scrapers).
  *   start    Sobe o backend FastAPI (serving da UI construída) em BACKGROUND
  *            (modelo descartável, padrão PandaNews): o terminal devolve o
  *            prompt e o servidor segue no ar; encerrar só com `kill`.
@@ -154,6 +155,42 @@ function copiarParaRuntime(home) {
  * o launcher é copiado para `<home>/.runtime/cli.mjs` — o install recopia a
  * cada atualização. Best-effort: se falhar, o npx continua funcionando.
  */
+/**
+ * Scrapers automáticos (regra de UX): baixa os binários dos extratores para
+ * `<home>/.runtime/bin` usando o script Python do backend (fonte única da
+ * lógica de instalação). Falha (sem internet, rate limit do GitHub, release
+ * incompatível) NÃO interrompe a instalação — o sistema segue em modo mock
+ * com aviso no console (regra de degradação do AGENTS.md).
+ */
+function instalarScrapers(python) {
+  if (!existsSync(path.join(PKG_ROOT, 'backend', 'services', 'tools.py'))) {
+    console.warn('⚠ Módulo de ferramentas ausente no pacote — extratores seguirão em modo mock.');
+    return;
+  }
+  console.log('→ Instalando ferramentas dos extratores (Google Maps Scraper, igmapper)...');
+  const res = pythonRun(python, ['-m', 'services.tools', 'instalar'], {
+    cwd: path.join(PKG_ROOT, 'backend'),
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let info = null;
+  try {
+    const linhas = (res.stdout || '').trim().split(/\r?\n/).filter(Boolean);
+    info = JSON.parse(linhas[linhas.length - 1] || '{}');
+  } catch {
+    info = null;
+  }
+  if (!info) {
+    console.warn('⚠ Não foi possível instalar as ferramentas dos extratores automaticamente.');
+    console.warn('  Os extratores seguem em modo mock; rode o install novamente quando houver internet.');
+    return;
+  }
+  if (info.maps) console.log(`✓ Google Maps Scraper instalado (${info.caminhos && info.caminhos.maps ? info.caminhos.maps : 'binário automático'})`);
+  else console.warn('⚠ Google Maps Scraper não instalado — extrator do Maps em modo mock.');
+  if (info.instagram) console.log('✓ igmapper disponível (biblioteca Python)');
+  else console.warn('⚠ igmapper não instalado — extrator do Instagram em modo mock.');
+  if (info.aviso) console.warn(`  ${info.aviso}`);
+}
+
 function gerarStartBat(home) {
   try {
     const runtime = runtimeDir(home);
@@ -611,6 +648,14 @@ async function cmdInstall(args) {
   const runtime = copiarParaRuntime(home);
   console.log(`✓ Runtime permanente preparado: ${runtime}`);
 
+  // Scrapers automáticos (regra de UX): binários dos extratores em
+  // <home>/.runtime/bin. Com --skip-python-deps (CI/smoke) pula o passo.
+  if (args.skipPythonDeps) {
+    console.log('ℹ --skip-python-deps ativo — pulando a instalação dos scrapers (modo mock).');
+  } else {
+    instalarScrapers(python);
+  }
+
   // start.bat nativo (bypass do npx.cmd no Windows).
   const startBat = gerarStartBat(home);
 
@@ -942,7 +987,7 @@ function cmdHelp() {
   console.log('Uso: npx --yes @danhachuel/leadmaster@<versão> [comando] [flags]');
   console.log('');
   console.log('Comandos:');
-  console.log('  install   Prepara a pasta de dados e instala dependências Python.');
+  console.log('  install   Prepara a pasta de dados, instala dependências Python e as ferramentas dos extratores.');
   console.log('  start     Sobe o servidor em background (padrão): o terminal devolve o prompt; use kill para encerrar.');
   console.log('  kill      Encerra o servidor (alias: stop) — útil se o terminal foi fechado.');
   console.log('  doctor    Diagnóstico do ambiente.');

@@ -133,6 +133,15 @@ export interface ResultadoExtracao {
   provedor?: string;
 }
 
+export interface ScrapersStatus {
+  maps: boolean;
+  instagram: boolean;
+  caminhos: { maps: string };
+  bin_dir: string;
+  aviso?: string;
+  atualizado?: boolean;
+}
+
 export interface RelatorioResumo {
   campanhas: number;
   enviadas: number;

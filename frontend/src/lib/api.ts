@@ -8,6 +8,7 @@ import type {
   Metricas,
   Relatorios,
   ResultadoExtracao,
+  ScrapersStatus,
   SugestaoCrm,
 } from './types';
 
@@ -128,6 +129,14 @@ export const api = {
         '/extractors/cnpj',
         corpo(dados),
       ),
+  },
+
+  // Ferramentas dos extratores (instalação automática dos scrapers)
+  tools: {
+    scrapersStatus: () =>
+      req<ScrapersStatus>('/tools/scrapers-status'),
+    instalarScrapers: () =>
+      req<ScrapersStatus>('/tools/install-scrapers', corpo({})),
   },
 
   // Configuração

@@ -6,6 +6,47 @@ O formato é baseado no [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.
 A etiqueta visual de versão usa patch de dois dígitos (ex.: `0.1.00`); o registry NPM
 normaliza para a forma canônica (ex.: `0.1.0`).
 
+## [0.1.52] — 2026-11-30
+
+### Adicionado
+
+- **Instalação automática dos scrapers (fim da configuração manual de binários):**
+  - `scripts/cli.mjs` (`install`): nova etapa que baixa o **Google Maps
+    Scraper** (release mais recente do `gosom/google-maps-scraper` via API do
+    GitHub — asset da plataforma: `-windows-amd64.exe` no Windows,
+    `-linux-amd64` no Linux) para `<home>/.runtime/bin/` e garante a
+    biblioteca **igmapper** (pip). Falha (sem internet, rate limit, release
+    incompatível) **não interrompe a instalação** — avisa no console e os
+    extratores seguem em modo mock (regra de degradação).
+  - `backend/services/tools.py` (NOVO): fonte única da instalação —
+    `status()` e `instalar_scrapers()` + CLI `python -m services.tools
+    status|instalar` (usada pelo launcher npx e por diagnóstico). Valida o
+    binário pelo tamanho mínimo (download truncado não conta como instalado) e
+    dá chmod +x no Linux/macOS.
+  - Rotas novas: **`GET /api/tools/scrapers-status`** e
+    **`POST /api/tools/install-scrapers`** (botão "Baixar Ferramentas Agora" —
+    degrada com aviso, nunca 500).
+  - **Instagram passa a extrair de verdade:** igmapper é biblioteca Python (sem
+    CLI) — novo `backend/services/instagram_runner.py` (invocado como
+    `python -m services.instagram_runner` pelo mesmo interpretador) importa o
+    perfil + os comentaristas dos posts recentes (audiência engajada) até o
+    limite; `igmapper` entra no `requirements.txt`. CLI customizada do config
+    continua tendo prioridade (campo avançado escondido).
+- **Ferramentas → Extratores (UI):** inputs de caminho de binário **removidos**;
+    painel de **status automático** (✅ Instalado / ❌ Não instalado por
+    ferramenta, polling de 15s) + botão gradiente **"Baixar Ferramentas Agora"**;
+    caminhos customizados e templates de argumentos ficam no accordion
+    "Configurações avançadas dos scrapers" (Lei de Hick).
+- **`extractors.py`:** caminho padrão do Maps = binário interno
+  (`<home>/.runtime/bin/google-maps-scraper[.exe]`), com `config.json` como
+  override; helpers `scraper_maps_disponivel()`/`scraper_instagram_disponivel()`
+  decidem real vs mock (ferramenta ausente = mock, nunca 500).
+- **16 novos testes** (`test_tools_scrapers.py`): status pelo disco (arquivo
+  minúsculo não conta), instalação com download mockado, falha de rede →
+  200 + aviso, seleção do binário interno/override, runner da biblioteca com
+  igmapper mockada, limite e URL inválida no runner. Suíte: **180 passed**.
+- **MANUAL.md/README.md:** documentam a instalação automática (mock até 100).
+
 ## [0.1.51] — 2026-11-30
 
 ### Alterado

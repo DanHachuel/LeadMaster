@@ -8,11 +8,15 @@ import pytest
 from fastapi.testclient import TestClient
 
 import main
+from services import tools
 
 
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("LEADMASTER_HOME", str(tmp_path))
+    # Este arquivo testa o MODO MOCK: a presença da biblioteca igmapper no
+    # ambiente (ou não) não pode decidir o destino dos testes.
+    monkeypatch.setattr(tools, "igmapper_instalado", lambda: False)
     with TestClient(main.app) as c:
         yield c
 

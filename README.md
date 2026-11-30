@@ -81,10 +81,11 @@ npm run dev          # backend (uvicorn :8010, reload) + frontend (Vite :5055)
 - **Leads** — CRUD completo, importação em massa, barra de preenchimento,
   enriquecimento por IA.
 - **Extratores** — **Google Maps** (palavra-chave + localização),
-  **Instagram** (seguidores de um perfil) e **CNPJ** (empresas por CNAE + UF).
-  Sem ferramenta configurada, geram **mock de 5–10 registros** para teste
-  seguro; configuradas, executam o scraper real com isolamento de processos
-  (sem janelas de CMD). Toda extração entra na coluna **"Novos Leads"**.
+  **Instagram** (perfil e audiência engajada) e **CNPJ** (empresas por CNAE + UF).
+  As ferramentas são **instaladas automaticamente** pelo `install` (status em
+  Ferramentas → Extratores); sem elas, geram **mock de até 100 registros** para
+  teste seguro. Com as ferramentas, executam o scraper real com isolamento de
+  processos (sem janelas de CMD). Toda extração entra na coluna **"Novos Leads"**.
 - **Disparos** — campanhas com worker em background, **geração de mensagem por
   IA**, pausa/retomada no meio do processo, contadores em tempo real.
 - **Cadências** — regras automáticas de follow-up por etapa + dias de espera,
@@ -95,7 +96,7 @@ npm run dev          # backend (uvicorn :8010, reload) + frontend (Vite :5055)
   conectar e teste de envio.
 - **Relatórios** — totais consolidados, taxa de sucesso geral, gráfico de
   volume por campanha e histórico.
-- **Ferramentas** — LLM (provedor/base URL/modelo/chave), caminhos dos
+- **Ferramentas** — LLM (provedor/base URL/modelo/chave), status automático dos
   scrapers, gateway e webhook — tudo em `config.json` local com segredos
   mascarados.
 - **Webhook** — eventos locais (`lead.criado`, `lead.etapa`,
@@ -137,8 +138,8 @@ frontend (React 18 + Vite + TS + Tailwind)  ──HTTP via src/lib/api.ts──>
 | Serviço | Onde configurar | Para qué |
 |---|---|---|
 | LLM OpenAI-compatível (NVIDIA NIM, OpenAI...) | Ferramentas → LLM | agentes, sugestões, enriquecimento, chat |
-| [gosom/google-maps-scraper](https://github.com/gosom/google-maps-scraper) | Ferramentas → Extratores | extrator real do Maps |
-| [lucasoal/igmapper](https://github.com/lucasoal/igmapper) | Ferramentas → Extratores | extrator real do Instagram |
+| [gosom/google-maps-scraper](https://github.com/gosom/google-maps-scraper) | instalado automaticamente pelo `install` | extrator real do Maps |
+| [lucasoal/igmapper](https://github.com/lucasoal/igmapper) | instalado automaticamente pelo `install` (pip) | extrator real do Instagram |
 | Provedor de busca CNPJ (OpenCNPJ...) + [D4Vinci/Scrapling](https://github.com/D4Vinci/Scrapling) | Ferramentas → Extratores | busca por CNAE/UF e scraping profundo |
 | Gateway WhatsApp ([OpenWA](https://github.com/open-wa/wa-automate) / WAHA) | Conexões | disparos e QR Code |
 | [eracle/OpenOutreach](https://github.com/eracle/OpenOutreach) | Ferramentas → Agentes | envio real de campanhas |

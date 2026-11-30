@@ -11,6 +11,7 @@ Princípios:
 import csv
 import json
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -18,6 +19,7 @@ import httpx
 
 from . import flags as proc_flags
 from . import storage
+from . import tools
 
 
 class ExtratorNaoConfigurado(Exception):
@@ -30,6 +32,22 @@ class ExtratorErro(Exception):
 
 def _conf() -> dict:
     return storage.get_config()["extratores"]
+
+
+def scraper_maps_disponivel() -> bool:
+    """Há binário REAL do Maps? (config customizado ou o instalado automático)."""
+    conf = _conf()
+    cli = (conf.get("google_maps_cli") or "").strip() or str(tools.caminho_bin_maps())
+    return bool(cli) and Path(cli).exists()
+
+
+def scraper_instagram_disponivel() -> bool:
+    """Há extrator REAL de Instagram? (CLI customizada ou biblioteca igmapper)."""
+    conf = _conf()
+    cli = (conf.get("igmapper_cli") or "").strip()
+    if cli:
+        return Path(cli).exists()
+    return tools.igmapper_instalado()
 
 
 def _timeout_extrator(chave: str, padrao: int) -> int:
@@ -50,11 +68,14 @@ def _novo_lead_parcial() -> dict:
 
 def extrair_google_maps(palavra_chave: str, localizacao: str, max_resultados: int = 100) -> dict:
     conf = _conf()
-    cli = conf.get("google_maps_cli", "")
+    # Padrão: binário instalado automaticamente em <home>/.runtime/bin pelo
+    # `install` (ou por Ferramentas → "Baixar Ferramentas Agora"). O caminho
+    # do config sobrescreve (versão customizada do usuário) — fallback.
+    cli = (conf.get("google_maps_cli") or "").strip() or str(tools.caminho_bin_maps())
     if not cli or not Path(cli).exists():
         raise ExtratorNaoConfigurado(
-            "Google Maps Scraper não configurado. Instale https://github.com/gosom/google-maps-scraper "
-            "e informe o caminho do binário em Ferramentas → Extratores."
+            "Google Maps Scraper não encontrado. Rode o comando install (ou Ferramentas → "
+            "Extratores → \"Baixar Ferramentas Agora\") para instalá-lo automaticamente."
         )
     with tempfile.TemporaryDirectory(prefix="leadmaster-maps-") as tmp:
         outdir = Path(tmp)
@@ -100,24 +121,67 @@ def extrair_google_maps(palavra_chave: str, localizacao: str, max_resultados: in
 
 def extrair_instagram(profile_url: str, limit: int = 10) -> dict:
     conf = _conf()
-    cli = conf.get("igmapper_cli", "")
-    if not cli or not Path(cli).exists():
-        raise ExtratorNaoConfigurado(
-            "igmapper não configurado. Instale https://github.com/lucasoal/igmapper "
-            "e informe o caminho em Ferramentas → Extratores."
-        )
+    # CLI customizada (campo avançado do config) tem prioridade; vazio = padrão.
+    cli = (conf.get("igmapper_cli") or "").strip()
+    if cli and Path(cli).exists():
+        with tempfile.TemporaryDirectory(prefix="leadmaster-ig-") as tmp:
+            outdir = Path(tmp)
+            args_template = conf.get("igmapper_args", "--profile {url} --limit {limit} --outdir {outdir}")
+            cmd = [cli] + _formatar_args(
+                args_template,
+                url=profile_url,
+                limit=max(1, int(limit or 10)),
+                outdir=str(outdir),
+            )
+            try:
+                resultado = subprocess.run(
+                    cmd,
+                    capture_output=True,
+                    text=True,
+                    timeout=_timeout_extrator("timeout_instagram_segundos", 120),
+                    shell=False,
+                    creationflags=proc_flags.creationflags(),
+                )
+            except subprocess.TimeoutExpired as e:
+                raise ExtratorErro(
+                    f"Timeout na extração do Instagram após {_timeout_extrator('timeout_instagram_segundos', 120)}s. "
+                    "Aumente o timeout em Ferramentas → Extratores."
+                ) from e
+            except FileNotFoundError as e:
+                raise ExtratorNaoConfigurado(f"Não foi possível executar o igmapper: {e}") from e
+            if resultado.returncode != 0:
+                raise ExtratorErro(f"igmapper terminou com código {resultado.returncode}: {resultado.stderr[-400:]}")
+            leads = _parse_resultados_diretorio(outdir, fonte="Instagram")
+        if not leads:
+            raise ExtratorErro(
+                "igmapper rodou mas não retornou dados reconhecíveis. Confira o formato de saída "
+                "(esperado CSV/JSON com username, full_name, followers, phone, email)."
+            )
+        return {"leads": leads, "comando": " ".join(cmd[:4]) + " ..."}
+    # Padrão: biblioteca igmapper (pip) via runner no mesmo interpretador.
+    return extrair_instagram_biblioteca(profile_url, limit)
+
+
+def extrair_instagram_biblioteca(profile_url: str, limit: int = 10) -> dict:
+    """Extração real via biblioteca igmapper (instalada pelo `install`)."""
     with tempfile.TemporaryDirectory(prefix="leadmaster-ig-") as tmp:
         outdir = Path(tmp)
-        args_template = conf.get("igmapper_args", "--profile {url} --limit {limit} --outdir {outdir}")
-        cmd = [cli] + _formatar_args(
-            args_template,
-            url=profile_url,
-            limit=max(1, int(limit or 10)),
-            outdir=str(outdir),
-        )
+        backend_dir = Path(__file__).resolve().parent.parent
+        cmd = [
+            sys.executable,
+            "-m",
+            "services.instagram_runner",
+            "--url",
+            profile_url,
+            "--limit",
+            str(max(1, int(limit or 10))),
+            "--outdir",
+            str(outdir),
+        ]
         try:
             resultado = subprocess.run(
                 cmd,
+                cwd=str(backend_dir),
                 capture_output=True,
                 text=True,
                 timeout=_timeout_extrator("timeout_instagram_segundos", 120),
@@ -130,14 +194,14 @@ def extrair_instagram(profile_url: str, limit: int = 10) -> dict:
                 "Aumente o timeout em Ferramentas → Extratores."
             ) from e
         except FileNotFoundError as e:
-            raise ExtratorNaoConfigurado(f"Não foi possível executar o igmapper: {e}") from e
+            raise ExtratorNaoConfigurado(f"Não foi possível executar o interpretador Python: {e}") from e
         if resultado.returncode != 0:
-            raise ExtratorErro(f"igmapper terminou com código {resultado.returncode}: {resultado.stderr[-400:]}")
+            raise ExtratorErro(f"Extração do Instagram falhou: {(resultado.stderr or '').strip()[-400:]}")
         leads = _parse_resultados_diretorio(outdir, fonte="Instagram")
     if not leads:
         raise ExtratorErro(
-            "igmapper rodou mas não retornou dados reconhecíveis. Confira o formato de saída "
-            "(esperado CSV/JSON com username, full_name, followers, phone, email)."
+            "O igmapper rodou mas não retornou leads reconhecíveis para este perfil. "
+            "Perfis privados ou bloqueados retornam vazio."
         )
     return {"leads": leads, "comando": " ".join(cmd[:4]) + " ..."}
 

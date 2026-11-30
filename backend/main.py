@@ -20,7 +20,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from services import agents, cadence, crm_agent, extractors, llm, storage, whatsapp
+from services import agents, cadence, crm_agent, extractors, llm, storage, tools, whatsapp
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 FRONTEND_DIST = REPO_ROOT / "frontend" / "dist"
@@ -640,15 +640,15 @@ def extrair_instagram_endpoint(dados: InstagramExtractIn):
     na coluna "Novos Leads".
     """
     conf = storage.get_config()["extratores"]
-    cli = conf.get("igmapper_cli", "")
 
     origem = "mock"
     aviso = ""
     leads: list = []
 
-    if cli and Path(cli).exists():
-        # Scraper REAL configurado: executa e propaga erro amigavel (HTTP 500) se
-        # falhar — nunca salvamos dados parciais/corrompidos.
+    if extractors.scraper_instagram_disponivel():
+        # Extrator REAL disponível (CLI customizada ou biblioteca igmapper):
+        # executa e propaga erro amigável (HTTP 500) se falhar — nunca salvamos
+        # dados parciais/corrompidos.
         try:
             resultado = extractors.extrair_instagram(dados.profile_url, dados.limit)
             leads = resultado.get("leads", [])
@@ -733,7 +733,6 @@ def extrair_maps(dados: MapsExtractIn):
     "Novos Leads" (etapa inicial do Kanban).
     """
     conf = storage.get_config()["extratores"]
-    cli = conf.get("google_maps_cli", "")
     # Sem teto artificial: o scraper real tenta buscar exatamente o limite
     # pedido (até 1.000.000, validado pelo modelo); o mock tem teto próprio.
     max_resultados = max(1, dados.limit)
@@ -742,9 +741,10 @@ def extrair_maps(dados: MapsExtractIn):
     aviso = ""
     leads: list = []
 
-    if cli and Path(cli).exists():
-        # Scraper REAL configurado: executa e propaga erro amigavel (HTTP 500)
-        # se falhar — nunca salvamos dados parciais/corrompidos.
+    if extractors.scraper_maps_disponivel():
+        # Scraper REAL disponível (binário instalado automático ou customizado):
+        # executa e propaga erro amigável (HTTP 500) se falhar — nunca salvamos
+        # dados parciais/corrompidos.
         try:
             resultado = extractors.extrair_google_maps(dados.keyword, dados.location, max_resultados)
             leads = resultado.get("leads", [])
@@ -770,6 +770,21 @@ def extrair_maps(dados: MapsExtractIn):
         "importados": importados["importados"],
         "duplicados": len(importados["duplicados"]),
     }
+
+
+@app.get("/api/tools/scrapers-status")
+def status_scrapers():
+    """Status automático das ferramentas dos extratores (binário do Maps e
+    biblioteca igmapper). Usado pelo painel de Ferramentas → Extratores."""
+    return tools.status()
+
+
+@app.post("/api/tools/install-scrapers")
+def instalar_scrapers():
+    """Baixa/verifica as ferramentas sob demanda (botão "Baixar Ferramentas
+    Agora"). Degradação graciosa: falha de rede devolve 200 com o status e um
+    aviso — os extratores seguem em modo mock, sem travar a UI."""
+    return tools.instalar_scrapers()
 
 
 @app.post("/api/extract/cnpj")
