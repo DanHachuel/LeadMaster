@@ -125,8 +125,8 @@ def _main() -> int:
         leads = extrair(args.url, args.limit, args.csrftoken)
     except ImportError:
         print(
-            "igmapper não está instalado. Rode o comando install do LeadMaster "
-            "(ou Ferramentas → 'Baixar Ferramentas Agora').",
+            "igmapper não está instalado. Rode o comando install do LeadMaster no terminal: "
+            "npx --yes @danhachuel/leadmaster install",
             file=sys.stderr,
         )
         return 2

@@ -248,13 +248,47 @@ install/update` falha com **`EBUSY`** antes mesmo de qualquer código do launche
 ser carregado — por isso kill switch dentro do launcher não pode resolver isso.
 
 - O comando `install` **DEVE** copiar `backend/` e `frontend/dist/` para a pasta
-  permanente `<home>/.runtime` (apagando a anterior, após o kill switch liberar
-  os arquivos) e o `start` **DEVE** spawnar o Python a partir de
-  `<home>/.runtime/backend` — nunca de `__dirname`.
+  permanente `<home>/.runtime` e o `start` **DEVE** spawnar o Python a partir de
+  `<home>/.runtime/backend` — nunca de `__dirname`. A recópia limpa **apenas**
+  o que será substituído (`backend/`, `frontend/`, `cli.mjs`): a pasta
+  `<home>/.runtime/bin` — onde ficam os binários dos extratores (o Google Maps
+  Scraper tem ~71 MB) — **DEVE ser preservada** (regra do instalador
+  idempotente, abaixo).
 - O `start` sem `.runtime` pronto se auto-aprovisiona (copia antes de subir);
   com `.runtime` pronto, reutiliza sem recopiar.
 - O launcher ainda faz `process.chdir(home)` na entrada — nenhum processo nosso
   mantém cwd dentro do cache do npx.
+
+### Instalador inteligente e idempotente (regra do usuário)
+
+**O comando `install` DEVE ser idempotente. Nunca baixe dependências se o arquivo
+já existe e está na versão correta. A instalação via UI é proibida.**
+
+- O `install` **NÃO PODE** baixar os ~71 MB do Google Maps Scraper novamente
+  quando a dependência já está instalada e atualizada. Antes de baixar, o
+  launcher (`instalarMapsInteligente` em `scripts/cli.mjs`):
+  1. verifica se `google-maps-scraper[.exe]` existe em `<home>/.runtime/bin/`;
+  2. lê a versão instalada no **`manifest.json`** dessa mesma pasta;
+  3. consulta a API do GitHub
+     (`https://api.github.com/repos/gosom/google-maps-scraper/releases/latest`);
+  4. **só baixa** se o binário não existe ou se a versão do `manifest.json` é
+     diferente da do GitHub. Se já está atualizado, imprime
+     *"✓ Google Maps Scraper já está atualizado (vX.Y.Z). Pulando download."*
+- **Falha aborta:** se o download é necessário e falha (timeout, sem internet,
+  release sem asset da plataforma, arquivo corrompido), o launcher aborta com
+  **código 1** e a mensagem *"❌ Falha ao baixar dependência. Rode o install
+  novamente."* — nunca fingir sucesso. Sem internet **com** binário válido no
+  disco, a instalação segue normalmente (não trava e não rebaixa).
+- **A UI não instala nada:** é **proibido** expor rota/botão de instalação na
+  interface (a rota `POST /api/tools/install-scrapers` foi removida na 0.1.53).
+  Quem instala é o comando `install` do terminal; a tela de Ferramentas mostra
+  apenas o status (✅/❌ por ferramenta) e, quando falta algo, o aviso acionável
+  *"❌ Google Maps Scraper não encontrado. Feche o app e rode `npx --yes
+  @danhachuel/leadmaster install` no terminal."*. O backend mantém somente a
+  rota de leitura `GET /api/tools/scrapers-status` — **o backend não instala
+  mais nada**.
+- `Ferramentas → Extratores` guarda apenas overrides manuais (caminho de binário
+  customizado e template de argumentos) no accordion de configurações avançadas.
 
 ## 10. QA antes de commit/push
 

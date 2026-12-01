@@ -69,13 +69,13 @@ def _novo_lead_parcial() -> dict:
 def extrair_google_maps(palavra_chave: str, localizacao: str, max_resultados: int = 100) -> dict:
     conf = _conf()
     # Padrão: binário instalado automaticamente em <home>/.runtime/bin pelo
-    # `install` (ou por Ferramentas → "Baixar Ferramentas Agora"). O caminho
-    # do config sobrescreve (versão customizada do usuário) — fallback.
+    # comando `install` (instalador inteligente e idempotente). O caminho do
+    # config sobrescreve (versão customizada do usuário) — fallback.
     cli = (conf.get("google_maps_cli") or "").strip() or str(tools.caminho_bin_maps())
     if not cli or not Path(cli).exists():
         raise ExtratorNaoConfigurado(
-            "Google Maps Scraper não encontrado. Rode o comando install (ou Ferramentas → "
-            "Extratores → \"Baixar Ferramentas Agora\") para instalá-lo automaticamente."
+            "Google Maps Scraper não encontrado. Rode o comando install no terminal: "
+            "npx --yes @danhachuel/leadmaster install"
         )
     with tempfile.TemporaryDirectory(prefix="leadmaster-maps-") as tmp:
         outdir = Path(tmp)

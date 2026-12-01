@@ -5,13 +5,19 @@
  *
  * Comandos:
  *   install  Prepara a pasta de dados (home), instala as dependências Python e
- *            baixa automaticamente as ferramentas dos extratores (scrapers).
- *   start    Sobe o backend FastAPI (serving da UI construída) em BACKGROUND
- *            (modelo descartável, padrão PandaNews): o terminal devolve o
- *            prompt e o servidor segue no ar; encerrar só com `kill`.
+ *            garante as ferramentas dos extratores de forma INTELIGENTE e
+ *            idempotente (só baixa o que falta ou está defasado — nunca 71 MB
+ *            à toa). Falha ao baixar uma dependência necessária aborta com
+ *            código 1 e mensagem acionável.
+ *   start    Sobe o backend FastAPI (serving da UI construída) em FOREGROUND
+ *            (modelo vivo, padrão PandaNews v0.6.12): o terminal fica preso
+ *            exibindo os logs e o prompt só volta pelo Ctrl+C (que encerra pai
+ *            e filho); `kill` é apenas a limpeza de processos zumbis.
  *            NUNCA abre o navegador; quem abre é o usuário.
  *            `npx @danhachuel/leadmaster` sem argumentos executa este comando.
  *   doctor   Diagnóstico rápido: Node, Python, dependências, pasta de dados.
+ *   tools    Ferramentas dos extratores: `tools status` (diagnóstico) e
+ *            `tools install` (reparo — mesmo instalador inteligente do install).
  *   help     Ajuda.
  *   version  Versão do pacote.
  *
@@ -171,44 +177,296 @@ function copiarParaRuntime(home) {
  * o launcher é copiado para `<home>/.runtime/cli.mjs` — o install recopia a
  * cada atualização. Best-effort: se falhar, o npx continua funcionando.
  */
-/**
- * Scrapers automáticos (regra de UX): o comando `install` DEVE deixar o app
- * 100% pronto — o binário do Google Maps Scraper é baixado da release mais
- * recente do GitHub para `<home>/.runtime/bin` (até 3 tentativas e verificação
- * de integridade pelo tamanho mínimo, feitas no módulo Python do backend).
- *
- * FALHA AQUI ABORTA A INSTALAÇÃO (código 1): o usuário nunca fica com um app
- * instalado sem as ferramentas — nada de "best effort". igmapper (biblioteca
- * Python) vem do requirements.txt; falha no pip de emergência apenas avisa
- * (o extrator do Instagram degrada para mock).
- */
-function instalarScrapers(python) {
-  if (!existsSync(path.join(PKG_ROOT, 'backend', 'services', 'tools.py'))) {
-    console.error('✗ Módulo de ferramentas ausente no pacote — não é possível instalar os scrapers.');
-    process.exit(1);
-  }
-  console.log('→ Instalando ferramentas dos extratores (Google Maps Scraper, igmapper)...');
-  const res = pythonRun(python, ['-m', 'services.tools', 'instalar', '--obrigatorio'], {
-    cwd: path.join(PKG_ROOT, 'backend'),
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  let info = null;
+// ---------------------------------------------------------------------------
+// Instalador INTELIGENTE dos extratores (idempotente — regra inviolável)
+//
+// REGRA DO USUÁRIO: o `install` NÃO PODE baixar 71 MB novamente se a
+// dependência já existe e está atualizada. Antes de baixar, o launcher:
+//   1. verifica se `google-maps-scraper[.exe]` já existe em `.runtime/bin/`;
+//   2. lê a versão instalada no `manifest.json` dessa mesma pasta;
+//   3. consulta a API do GitHub (releases/latest) para saber a versão mais
+//      recente e o asset da plataforma;
+//   4. só baixa se o binário não existe OU se a versão instalada é diferente
+//      da do GitHub. Se já está atualizado: "Pulando download."
+//
+// FALHA: se o download É necessário e falha (timeout, sem internet, release
+// quebrada), a instalação ABORTA com código 1 e mensagem acionável ("Rode o
+// install novamente") — nunca finge sucesso. Sem internet mas com o binário
+// válido no disco, a instalação segue (não trava e não rebaixa nada).
+// ---------------------------------------------------------------------------
+
+// URL da release mais recente do Google Maps Scraper (gosom/google-maps-scraper).
+// A variável de ambiente existe para testes/espelhos — por padrão é o GitHub.
+const MAPS_RELEASE_URL =
+  process.env.LEADMASTER_MAPS_RELEASE_URL ||
+  'https://api.github.com/repos/gosom/google-maps-scraper/releases/latest';
+// Tamanho mínimo aceitável: download truncado ou HTML de erro não passa.
+const MAPS_TAMANHO_MINIMO = 1_000_000;
+
+function binDir(home) {
+  return path.join(home, '.runtime', 'bin');
+}
+
+function nomeBinarioMaps() {
+  return platform() === 'win32' ? 'google-maps-scraper.exe' : 'google-maps-scraper';
+}
+
+function caminhoBinMaps(home) {
+  return path.join(binDir(home), nomeBinarioMaps());
+}
+
+function manifestMaps(home) {
+  return path.join(binDir(home), 'manifest.json');
+}
+
+/** Binário conta como instalado só se existe e tem tamanho plausível. */
+function binarioMapsValido(home) {
   try {
-    const linhas = (res.stdout || '').trim().split(/\r?\n/).filter(Boolean);
-    info = JSON.parse(linhas[linhas.length - 1] || '{}');
+    const binario = caminhoBinMaps(home);
+    return existsSync(binario) && fs.statSync(binario).size >= MAPS_TAMANHO_MINIMO;
   } catch {
-    info = null;
+    return false;
   }
-  if (res.status !== 0 || !info || !info.maps) {
-    console.error('❌ ERRO CRÍTICO: Falha ao baixar o Google Maps Scraper. Verifique sua conexão com a internet e rode o install novamente.');
-    if (info && info.aviso) console.error(`  Detalhe: ${info.aviso}`);
-    if (res.stderr && res.stderr.trim()) console.error(`  ${res.stderr.trim().split(/\r?\n/).slice(-3).join('\n  ')}`);
-    process.exit(1);
+}
+
+function lerManifest(home) {
+  try {
+    return JSON.parse(readFileSync(manifestMaps(home), 'utf8'));
+  } catch {
+    return null;
   }
-  console.log('✓ Google Maps Scraper instalado com sucesso (binário pronto).');
-  if (info.instagram) console.log('✓ igmapper disponível (biblioteca Python)');
-  else console.warn('⚠ igmapper não instalado — extrator do Instagram em modo mock (rode o install novamente).');
-  if (info.aviso) console.warn(`  ${info.aviso}`);
+}
+
+function gravarManifest(home, versao) {
+  const dados = {
+    ...(lerManifest(home) || {}),
+    maps: {
+      versao,
+      arquivo: nomeBinarioMaps(),
+      plataforma: platform(),
+      atualizado_em: new Date().toISOString(),
+    },
+  };
+  mkdirSync(binDir(home), { recursive: true });
+  writeFileSync(manifestMaps(home), `${JSON.stringify(dados, null, 2)}\n`, 'utf8');
+}
+
+/** URL do asset da release que combina com esta plataforma/arquitetura. */
+function urlAssetMaps(release) {
+  const machine = platform().toLowerCase();
+  const arm = machine.includes('arm') || machine.includes('aarch64');
+  const alvos =
+    platform() === 'win32'
+      ? ['windows-amd64.exe']
+      : platform() === 'darwin'
+        ? arm
+          ? ['darwin-arm64', 'darwin-amd64']
+          : ['darwin-amd64', 'darwin-arm64']
+        : arm
+          ? ['linux-arm64', 'linux-amd64']
+          : ['linux-amd64', 'linux-arm64'];
+  for (const asset of release.assets || []) {
+    const nome = asset.name || '';
+    if (alvos.some((alvo) => nome.includes(alvo))) return asset.browser_download_url;
+  }
+  return null;
+}
+
+/**
+ * Baixa um arquivo seguindo redirecionamentos (a API do GitHub responde com
+ * 302 para o CDN). Escreve direto no destino e reporta o progresso.
+ */
+function baixarArquivo(url, destino, profundidade = 0, progresso = { bytes: 0, pct: -1 }) {
+  return new Promise((resolve, reject) => {
+    if (profundidade > 5) {
+      reject(new Error('muitos redirecionamentos ao baixar o binário'));
+      return;
+    }
+    const cliente = url.startsWith('https:') ? https : http;
+    const req = cliente.get(
+      url,
+      { headers: { 'User-Agent': 'leadmaster-installer' }, timeout: 60000 },
+      (res) => {
+        if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+          res.resume(); // não segura o corpo do redirecionamento
+          resolve(baixarArquivo(new URL(res.headers.location, url).toString(), destino, profundidade + 1, progresso));
+          return;
+        }
+        if (res.statusCode !== 200) {
+          res.resume();
+          reject(new Error(`HTTP ${res.statusCode} ao baixar o binário`));
+          return;
+        }
+        const total = Number(res.headers['content-length'] || 0);
+        mkdirSync(path.dirname(destino), { recursive: true });
+        const fd = fs.openSync(destino, 'w');
+        res.on('data', (chunk) => {
+          fs.writeSync(fd, chunk);
+          progresso.bytes += chunk.length;
+          if (total > 0) {
+            const pct = Math.floor((progresso.bytes / total) * 100);
+            if (pct >= progresso.pct + 10) {
+              progresso.pct = pct;
+              console.log(`  ... ${pct}% (${(progresso.bytes / 1048576).toFixed(1)} MB)`);
+            }
+          }
+        });
+        res.on('end', () => {
+          fs.closeSync(fd);
+          resolve();
+        });
+        res.on('error', (erro) => {
+          try {
+            fs.closeSync(fd);
+          } catch {
+            /* fd já fechado */
+          }
+          reject(erro);
+        });
+      },
+    );
+    req.on('timeout', () => {
+      req.destroy();
+      reject(new Error('tempo limite excedido ao baixar o binário'));
+    });
+    req.on('error', reject);
+  });
+}
+
+function abortarFalhaDownload(motivo) {
+  console.error('❌ Falha ao baixar dependência. Rode o install novamente.');
+  console.error(`  ${motivo}`);
+  process.exit(1);
+}
+
+/**
+ * Instala o Google Maps Scraper só quando necessário. Devolve true quando o
+ * binário válido está garantido no disco (novo ou já existente).
+ */
+async function instalarMapsInteligente(home) {
+  const binario = caminhoBinMaps(home);
+  const release = await releaseMapsAtual();
+  const versaoRemota = release && release.tag_name ? release.tag_name : null;
+  const instalado = binarioMapsValido(home);
+  const manifest = lerManifest(home);
+  const versaoLocal = manifest && manifest.maps ? manifest.maps.versao : null;
+
+  // Já está tudo pronto: binário no disco e na versão mais recente.
+  if (instalado && versaoRemota && versaoLocal === versaoRemota) {
+    console.log(`✓ Google Maps Scraper já está atualizado (${versaoLocal}). Pulando download.`);
+    return true;
+  }
+
+  // Sem internet: não dá para saber a versão mais recente.
+  if (!versaoRemota) {
+    if (instalado) {
+      console.log('⚠ Não foi possível consultar a versão mais recente do Google Maps Scraper (sem internet?).');
+      console.log(`  Binário já instalado em ${binario} — mantido, nenhum download repetido.`);
+      return true;
+    }
+    abortarFalhaDownload(
+      'não foi possível consultar a release do Google Maps Scraper (sem internet?) e o binário não está instalado.',
+    );
+  }
+
+  const motivo = instalado
+    ? `atualizando da versão ${versaoLocal || 'desconhecida'}`
+    : 'binário ainda não instalado';
+  console.log(`→ Baixando Google Maps Scraper ${versaoRemota} (${motivo})...`);
+  const url = urlAssetMaps(release);
+  if (!url) {
+    abortarFalhaDownload(`a release ${versaoRemota} não tem binário compatível com esta plataforma.`);
+  }
+
+  try {
+    await baixarArquivo(url, binario);
+  } catch (e) {
+    rmSync(binario, { force: true });
+    abortarFalhaDownload(e instanceof Error ? e.message : String(e));
+  }
+
+  if (!binarioMapsValido(home)) {
+    rmSync(binario, { force: true });
+    abortarFalhaDownload('o arquivo baixado não é um binário válido (tamanho abaixo do mínimo esperado).');
+  }
+
+  gravarManifest(home, versaoRemota);
+  console.log(`✓ Google Maps Scraper ${versaoRemota} instalado (${binario}).`);
+  return true;
+}
+
+/** igmapper vem do requirements.txt; aqui é apenas rede de segurança. */
+function garantirIgmapper(python) {
+  const probe = pythonRun(python, ['-c', 'import igmapper'], { stdio: 'ignore' });
+  if (probe.status === 0) {
+    console.log('✓ igmapper disponível (biblioteca Python).');
+    return;
+  }
+  console.log('→ Instalando igmapper (biblioteca Python do Instagram)...');
+  const res = pythonRun(
+    python,
+    ['-m', 'pip', 'install', 'igmapper', '--quiet', '--disable-pip-version-check'],
+    { stdio: ['ignore', 'pipe', 'pipe'] },
+  );
+  if (res.status === 0) {
+    console.log('✓ igmapper instalado.');
+  } else {
+    console.warn('⚠ igmapper não pôde ser instalado — o extrator do Instagram segue em modo mock.');
+    console.warn('  Rode o install novamente quando houver internet.');
+  }
+}
+
+/**
+ * Ferramentas dos extratores: Maps pelo instalador inteligente (idempotente) +
+ * igmapper pela rede de segurança do pip.
+ */
+async function instalarFerramentasExtratores(home, python) {
+  await instalarMapsInteligente(home);
+  garantirIgmapper(python);
+}
+
+/**
+ * `tools status` / `tools install` — diagnóstico e reparo das ferramentas dos
+ * extratores sem reinstalar o app inteiro. Usa o mesmo instalador inteligente
+ * do `install` (por isso é a superfície de teste da idempotência).
+ */
+async function cmdTools(args) {
+  const home = resolveHome(args);
+  const sub = args._[1] || 'status';
+  const manifest = lerManifest(home);
+
+  if (sub === 'install') {
+    const python = detectPython();
+    if (!python) {
+      console.error('✗ Python 3.11+ não encontrado no PATH — não é possível verificar o igmapper.');
+      process.exit(1);
+    }
+    await instalarFerramentasExtratores(home, python);
+    cmdToolsStatus(home, manifest, python);
+    return;
+  }
+
+  if (sub === 'status') {
+    cmdToolsStatus(home, manifest, detectPython());
+    return;
+  }
+
+  console.error(`Subcomando desconhecido: "tools ${sub}". Use "tools status" ou "tools install".`);
+  process.exit(1);
+}
+
+function cmdToolsStatus(home, manifest, python) {
+  const valido = binarioMapsValido(home);
+  const versao = manifest && manifest.maps ? manifest.maps.versao : null;
+  console.log('Ferramentas dos extratores:');
+  console.log(`  Google Maps Scraper: ${valido ? '✓ instalado' : '❌ não instalado'}`);
+  console.log(`    binário:  ${caminhoBinMaps(home)}`);
+  console.log(`    versão:   ${versao || 'desconhecida (sem manifest.json)'}`);
+  console.log(`    manifest: ${manifestMaps(home)}`);
+  if (python) {
+    const igmapper = pythonRun(python, ['-c', 'import igmapper'], { stdio: 'ignore' }).status === 0;
+    console.log(`  igmapper (Instagram): ${igmapper ? '✓ instalado' : '❌ não instalado'}`);
+  }
 }
 
 function gerarStartBat(home) {
@@ -373,9 +631,11 @@ function instalarModoFonte() {
 // HTTP helpers
 // ---------------------------------------------------------------------------
 
-function httpGetJson(url, timeoutMs = 1500) {
+function httpGetJson(url, timeoutMs = 1500, headers = {}) {
   return new Promise((resolve) => {
-    const req = http.get(url, { timeout: timeoutMs }, (res) => {
+    // HTTPS para a API do GitHub; HTTP para o health local.
+    const cliente = url.startsWith('https:') ? https : http;
+    const req = cliente.get(url, { timeout: timeoutMs, headers }, (res) => {
       let body = '';
       res.on('data', (c) => (body += c));
       res.on('end', () => {
@@ -389,6 +649,18 @@ function httpGetJson(url, timeoutMs = 1500) {
     req.on('timeout', () => { req.destroy(); resolve({ ok: false, status: 0, body: null }); });
     req.on('error', () => resolve({ ok: false, status: 0, body: null }));
   });
+}
+
+/**
+ * Release mais recente do Google Maps Scraper (API do GitHub).
+ * Devolve null quando não foi possível consultar (sem internet, rate limit,
+ * 403) — quem chama decide se isso é falha ou "segue com o que já tem".
+ * A API do GitHub EXIGE User-Agent: sem ele responde 403.
+ */
+async function releaseMapsAtual() {
+  const res = await httpGetJson(MAPS_RELEASE_URL, 20000, { 'User-Agent': 'leadmaster-installer' });
+  if (!res.ok || !res.body || !Array.isArray(res.body.assets)) return null;
+  return res.body;
 }
 
 async function waitForHealth(port, timeoutMs) {
@@ -663,19 +935,21 @@ async function cmdInstall(args) {
   instalarModoFonte();
 
   // Runtime permanente: reutiliza a porta inicial já validada pelo kill switch
-  // acima, apaga o .runtime anterior (arquivos liberados) e copia esta versão
-  // do pacote para lá. Daqui em diante o servidor NUNCA roda de dentro do
-  // cache do npx — o EBUSY acaba.
+  // acima e copia esta versão do pacote para lá (apenas backend/, frontend/ e
+  // cli.mjs — .runtime/bin, com os binários dos extratores, é PRESERVADO).
+  // Daqui em diante o servidor NUNCA roda de dentro do cache do npx — o EBUSY
+  // acaba.
   await encerrarInstanciaAnterior(portaInicial);
   const runtime = copiarParaRuntime(home);
   console.log(`✓ Runtime permanente preparado: ${runtime}`);
 
-  // Scrapers automáticos (regra de UX): binários dos extratores em
-  // <home>/.runtime/bin. Com --skip-python-deps (CI/smoke) pula o passo.
+  // Scrapers automáticos (regra de UX): instalador INTELIGENTE e idempotente
+  // em <home>/.runtime/bin — só baixa o que falta ou está defasado. Com
+  // --skip-python-deps (CI/smoke) pula o passo.
   if (args.skipPythonDeps) {
     console.log('ℹ --skip-python-deps ativo — pulando a instalação dos scrapers (modo mock).');
   } else {
-    instalarScrapers(python);
+    await instalarFerramentasExtratores(home, python);
   }
 
   // start.bat nativo (bypass do npx.cmd no Windows).
@@ -1009,20 +1283,24 @@ function cmdHelp() {
   console.log('Uso: npx --yes @danhachuel/leadmaster@<versão> [comando] [flags]');
   console.log('');
   console.log('Comandos:');
-  console.log('  install   Prepara a pasta de dados, instala dependências Python e as ferramentas dos extratores.');
-  console.log('  start     Sobe o servidor em background (padrão): o terminal devolve o prompt; use kill para encerrar.');
-  console.log('  kill      Encerra o servidor (alias: stop) — útil se o terminal foi fechado.');
+  console.log('  install   Prepara a pasta de dados, instala dependências Python e as ferramentas dos');
+  console.log('            extratores (idempotente: só baixa o que falta ou está defasado).');
+  console.log('  start     Sobe o servidor em foreground (padrão): o terminal fica preso exibindo os');
+  console.log('            logs; encerre com Ctrl+C (mata o servidor também).');
+  console.log('  tools     Ferramentas dos extratores: "tools status" (diagnóstico) ou "tools install"');
+  console.log('            (repara/baixa só o necessário, sem reinstalar o app).');
+  console.log('  kill      Encerra o servidor (alias: stop) — limpeza de processos zumbis.');
   console.log('  doctor    Diagnóstico do ambiente.');
   console.log('  version   Mostra a versão.');
   console.log('  help      Esta ajuda.');
   console.log('');
-  console.log('Arquitetura: o servidor roda destacado (background) e sobrevive ao terminal.');
-  console.log('Para encerrar, use sempre o comando kill — fechar o terminal não o derruba.');
+  console.log('Arquitetura: o servidor roda em foreground e é encerrado pelo Ctrl+C; o comando kill');
+  console.log('existe para limpar processos zumbis (janela fechada à força).');
   console.log('');
   console.log('Flags:');
   console.log('  --home=<caminho>   Pasta de dados (padrão: Documents\\REPOSITORIO\\LeadMaster).');
   console.log('  --port=<numero>     Porta inicial da UI (padrão: 5055; se ocupada, tenta 5056, 5057, ...).');
-  console.log('  --skip-python-deps  Pula instalação de dependências Python (CI).');
+  console.log('  --skip-python-deps  Pula instalação de dependências Python (CI/smoke).');
 }
 
 // ---------------------------------------------------------------------------
@@ -1077,6 +1355,14 @@ switch (command) {
     });
     break;
   case 'doctor': cmdDoctor(args); break;
+  case 'tools':
+    // Ferramentas dos extratores sem reinstalar tudo: diagnóstico (status) e
+    // reparo (install) — mesmo instalador inteligente usado pelo `install`.
+    cmdTools(args).catch((err) => {
+      console.error('✗ Erro inesperado nas ferramentas:', err && err.message ? err.message : err);
+      process.exit(1);
+    });
+    break;
   case 'version': console.log(VERSION); break;
   case 'help': case '--help': case '-h': cmdHelp(); break;
   default:

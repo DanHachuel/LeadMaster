@@ -13,21 +13,19 @@ Node roda e o terminal devolve o prompt imediatamente. Foram mais de 10
 tentativas de conviver com isso (stdio, readline, setInterval, dummy server,
 promise congelada): **a morte vem de fora do processo e é inevitável.**
 
-A solução definitiva (padrão PandaNews) é **não depender do Node vivo**: o
-launcher é **DESCARTÁVEL** — ele sobe o Python e sai; o prompt voltar é o
-comportamento esperado. Para execução estável no dia a dia, o usuário DEVE usar
-o `start.bat` gerado pelo `install` em `<home>/start.bat`:
+Para execução estável no dia a dia, o usuário DEVE usar o `start.bat` gerado
+pelo `install` em `<home>/start.bat`:
 
 ```bat
 @echo off
 title LeadMaster
 cd /d "%~dp0"
 node "%~dp0.runtime\cli.mjs" start %*
-exit
+pause
 ```
 
-(O `exit` final fecha a janela preta do CMD sozinha — sem `pause` — porque o
-servidor fica no ar em background.)
+(O `pause` final mantém a janela legível até uma tecla depois do Ctrl+C — o
+launcher é **vivo/foreground**, ver §1.)
 
 O launcher é copiado pelo `install` para `<home>/.runtime/cli.mjs` (caminho
 estável — o cache do `_npx` troca de hash a cada versão) e o `.bat` o executa
@@ -102,7 +100,34 @@ fechada à força). A âncora é um `setInterval` longo **sem `child.unref()`**.
   necessário no futuro, use **SQLite (nativo)** ou instalação direta, nunca
   contêiner como requisito. Contêineres seguem como opção extra do usuário.
 
-## 5. Diagnóstico rápido
+## 5. Instalador inteligente e idempotente (`install`) — regra inviolável
+
+**O comando `install` DEVE ser idempotente. Nunca baixe dependências se o arquivo
+já existe e está na versão correta. A instalação via UI é proibida.**
+
+- O `install` **não pode** baixar os ~71 MB do Google Maps Scraper de novo quando
+  a dependência já está instalada e atualizada. Antes de baixar, o launcher
+  (`instalarMapsInteligente` em `scripts/cli.mjs`):
+  1. verifica se `google-maps-scraper[.exe]` existe em `<home>/.runtime/bin/`;
+  2. lê a versão instalada no **`manifest.json`** dessa pasta;
+  3. consulta `https://api.github.com/repos/gosom/google-maps-scraper/releases/latest`;
+  4. **só baixa** se o binário não existe ou se a versão difere da do GitHub. Já
+     atualizado → *"✓ Google Maps Scraper já está atualizado (vX.Y.Z). Pulando
+     download."*
+- **A recópia do `.runtime` preserva `.runtime/bin`**: `copiarParaRuntime` limpa
+  apenas `backend/`, `frontend/` e `cli.mjs` — apagar o runtime inteiro fazia
+  todo install rebaixar 71 MB sem necessidade.
+- **Falha aborta com código 1** e a mensagem *"❌ Falha ao baixar dependência.
+  Rode o install novamente."* quando o download é necessário e falha (timeout,
+  sem internet, release sem asset da plataforma, arquivo corrompido). Sem
+  internet **com** binário válido no disco, a instalação segue normalmente.
+- **A UI não instala nada:** não existe rota nem botão de instalação no painel
+  (`POST /api/tools/install-scrapers` foi removida na 0.1.53). A tela de
+  Ferramentas mostra só o status (✅/❌ por ferramenta) e o aviso acionável para
+  rodar o `install` no terminal. O backend mantém apenas
+  `GET /api/tools/scrapers-status` — **o backend não instala mais nada**.
+
+## 6. Diagnóstico rápido
 
 ```cmd
 node scripts/cli.mjs doctor

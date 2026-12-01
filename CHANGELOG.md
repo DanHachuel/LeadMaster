@@ -6,6 +6,41 @@ O formato é baseado no [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.
 A etiqueta visual de versão usa patch de dois dígitos (ex.: `0.1.00`); o registry NPM
 normaliza para a forma canônica (ex.: `0.1.0`).
 
+## [0.1.54] — 2026-12-01
+
+### Adicionado (instalador inteligente e idempotente)
+
+- **`install` não baixa mais 71 MB à toa — `instalarMapsInteligente`**
+  (`scripts/cli.mjs`): antes de baixar, o launcher verifica se
+  `google-maps-scraper[.exe]` existe em `<home>/.runtime/bin/`, lê a versão no
+  **`manifest.json`** da pasta e consulta a API do GitHub
+  (`releases/latest`). Só baixa quando o binário não existe ou a versão
+  difere — já atualizado imprime *"✓ Google Maps Scraper já está atualizado
+  (vX.Y.Z). Pulando download."*. Download com barra de progresso, redirect
+  seguido, verificação de integridade (tamanho mínimo) e gravação do
+  `manifest.json` ao final.
+- **`.runtime/bin` preservado na recópia:** `copiarParaRuntime` limpa apenas
+  `backend/`, `frontend/` e `cli.mjs` — os binários dos extratores sobrevivem
+  à reinstalação (regra inviolável do AGENTS.md).
+- **Offline com binário válido = install segue:** sem internet não dá para
+  saber a versão mais recente; se o binário válido está no disco, a instalação
+  continua normalmente (sem travar e sem rebaixar). Sem internet SEM binário,
+  ou download necessário que falha → aborta com **código 1** e *"❌ Falha ao
+  baixar dependência. Rode o install novamente."* — nunca finge sucesso.
+- **Novo comando `npx @danhachuel/leadmaster tools status|install`**:
+  diagnóstico e reparo das ferramentas sem reinstalar o app (usa o mesmo
+  instalador inteligente).
+- **Correção de bug encontrada na validação ao vivo:** a API do GitHub exige
+  `User-Agent` — sem ele responde 403 e o instalador abortaria TODO install
+  novo. `httpGetJson` aceita headers e `releaseMapsAtual` envia o
+  `User-Agent: leadmaster-installer`.
+- **Docs:** AGENTS.md (+ seção "Instalador inteligente e idempotente" e a
+  preservação do `bin/`), skill `windows-runtime-guard` (§5 novo, launcher
+  vivo), mensagens dos extratores sem menção a botão da UI.
+- **Validado ao vivo:** install novo baixa v1.30.1 (71.1MB, ~5s) + manifest;
+  segundo install em 3s com *"Pulando download"* e binário preservado (mesmo
+  timestamp); `tools status` reporta versão e caminhos. Suíte: 184 passed.
+
 ## [0.1.53] — 2026-12-01
 
 ### Alterado (refatoração de UX — instalação 100% automática)
