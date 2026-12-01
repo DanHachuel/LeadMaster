@@ -37,9 +37,15 @@ normaliza para a forma canônica (ex.: `0.1.0`).
 - **Docs:** AGENTS.md (+ seção "Instalador inteligente e idempotente" e a
   preservação do `bin/`), skill `windows-runtime-guard` (§5 novo, launcher
   vivo), mensagens dos extratores sem menção a botão da UI.
+- **8 novos testes** (`backend/tests/test_instalador_idempotente.py`) cobrindo
+  a idempotência com a release do GitHub servida por HTTP local: já atualizado
+  **não baixa** ("Pulando download"), versão defasada baixa e grava o
+  `manifest.json`, download corrompido aborta (código 1) sem deixar arquivo,
+  binário ausente sem rede aborta com a mensagem acionável, release sem asset
+  da plataforma aborta, e offline com binário válido segue sem baixar.
 - **Validado ao vivo:** install novo baixa v1.30.1 (71.1MB, ~5s) + manifest;
   segundo install em 3s com *"Pulando download"* e binário preservado (mesmo
-  timestamp); `tools status` reporta versão e caminhos. Suíte: 184 passed.
+  timestamp); `tools status` reporta versão e caminhos. Suíte: **192 passed**.
 
 ## [0.1.53] — 2026-12-01
 
