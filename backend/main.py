@@ -775,16 +775,10 @@ def extrair_maps(dados: MapsExtractIn):
 @app.get("/api/tools/scrapers-status")
 def status_scrapers():
     """Status automático das ferramentas dos extratores (binário do Maps e
-    biblioteca igmapper). Usado pelo painel de Ferramentas → Extratores."""
+    biblioteca igmapper). Usado pelo painel de Ferramentas → Extratores.
+    A instalação das ferramentas é feita pelo comando `install` do launcher
+    (obrigatório) — não existe instalação pela UI."""
     return tools.status()
-
-
-@app.post("/api/tools/install-scrapers")
-def instalar_scrapers():
-    """Baixa/verifica as ferramentas sob demanda (botão "Baixar Ferramentas
-    Agora"). Degradação graciosa: falha de rede devolve 200 com o status e um
-    aviso — os extratores seguem em modo mock, sem travar a UI."""
-    return tools.instalar_scrapers()
 
 
 @app.post("/api/extract/cnpj")

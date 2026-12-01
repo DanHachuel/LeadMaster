@@ -131,12 +131,10 @@ export const api = {
       ),
   },
 
-  // Ferramentas dos extratores (instalação automática dos scrapers)
+  // Ferramentas dos extratores (status — instalação é feita pelo `install`)
   tools: {
     scrapersStatus: () =>
       req<ScrapersStatus>('/tools/scrapers-status'),
-    instalarScrapers: () =>
-      req<ScrapersStatus>('/tools/install-scrapers', corpo({})),
   },
 
   // Configuração

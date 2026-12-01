@@ -33,6 +33,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import http from 'node:http';
+import https from 'node:https';
 
 // ---------------------------------------------------------------------------
 // Erros globais (blindagem anti-encerramento silencioso)
@@ -125,11 +126,26 @@ function runtimePronto(home) {
   return existsSync(path.join(runtimeDir(home), 'backend', 'main.py'));
 }
 
-/** Copia backend/ e frontend/dist/ do pacote para o runtime permanente. */
+/**
+ * Copia backend/ e frontend/dist/ do pacote para o runtime permanente.
+ *
+ * IDEMPOTÊNCIA (regra inviolável): limpa APENAS o que vai recopiar
+ * (`backend/`, `frontend/`, `cli.mjs`). A pasta `.runtime/bin` — onde ficam os
+ * binários dos extratores (o Google Maps Scraper tem ~71 MB) — é PRESERVADA:
+ * apagar o runtime inteiro aqui era o que fazia todo `install` rebaixar 71 MB
+ * sem necessidade. O instalador inteligente (`instalarMapsInteligente`)
+ * decide sozinho o que precisa ser baixado de novo.
+ */
 function copiarParaRuntime(home) {
   const runtime = runtimeDir(home);
-  rmSync(runtime, { recursive: true, force: true });
   mkdirSync(runtime, { recursive: true });
+  for (const alvo of [
+    path.join(runtime, 'backend'),
+    path.join(runtime, 'frontend'),
+    path.join(runtime, 'cli.mjs'),
+  ]) {
+    rmSync(alvo, { recursive: true, force: true });
+  }
   cpSync(path.join(PKG_ROOT, 'backend'), path.join(runtime, 'backend'), {
     recursive: true,
     filter: (src) => !src.includes('__pycache__') && !src.endsWith('.pyc') && !src.includes(`${path.sep}.venv`),
@@ -156,19 +172,23 @@ function copiarParaRuntime(home) {
  * cada atualização. Best-effort: se falhar, o npx continua funcionando.
  */
 /**
- * Scrapers automáticos (regra de UX): baixa os binários dos extratores para
- * `<home>/.runtime/bin` usando o script Python do backend (fonte única da
- * lógica de instalação). Falha (sem internet, rate limit do GitHub, release
- * incompatível) NÃO interrompe a instalação — o sistema segue em modo mock
- * com aviso no console (regra de degradação do AGENTS.md).
+ * Scrapers automáticos (regra de UX): o comando `install` DEVE deixar o app
+ * 100% pronto — o binário do Google Maps Scraper é baixado da release mais
+ * recente do GitHub para `<home>/.runtime/bin` (até 3 tentativas e verificação
+ * de integridade pelo tamanho mínimo, feitas no módulo Python do backend).
+ *
+ * FALHA AQUI ABORTA A INSTALAÇÃO (código 1): o usuário nunca fica com um app
+ * instalado sem as ferramentas — nada de "best effort". igmapper (biblioteca
+ * Python) vem do requirements.txt; falha no pip de emergência apenas avisa
+ * (o extrator do Instagram degrada para mock).
  */
 function instalarScrapers(python) {
   if (!existsSync(path.join(PKG_ROOT, 'backend', 'services', 'tools.py'))) {
-    console.warn('⚠ Módulo de ferramentas ausente no pacote — extratores seguirão em modo mock.');
-    return;
+    console.error('✗ Módulo de ferramentas ausente no pacote — não é possível instalar os scrapers.');
+    process.exit(1);
   }
   console.log('→ Instalando ferramentas dos extratores (Google Maps Scraper, igmapper)...');
-  const res = pythonRun(python, ['-m', 'services.tools', 'instalar'], {
+  const res = pythonRun(python, ['-m', 'services.tools', 'instalar', '--obrigatorio'], {
     cwd: path.join(PKG_ROOT, 'backend'),
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -179,15 +199,15 @@ function instalarScrapers(python) {
   } catch {
     info = null;
   }
-  if (!info) {
-    console.warn('⚠ Não foi possível instalar as ferramentas dos extratores automaticamente.');
-    console.warn('  Os extratores seguem em modo mock; rode o install novamente quando houver internet.');
-    return;
+  if (res.status !== 0 || !info || !info.maps) {
+    console.error('❌ ERRO CRÍTICO: Falha ao baixar o Google Maps Scraper. Verifique sua conexão com a internet e rode o install novamente.');
+    if (info && info.aviso) console.error(`  Detalhe: ${info.aviso}`);
+    if (res.stderr && res.stderr.trim()) console.error(`  ${res.stderr.trim().split(/\r?\n/).slice(-3).join('\n  ')}`);
+    process.exit(1);
   }
-  if (info.maps) console.log(`✓ Google Maps Scraper instalado (${info.caminhos && info.caminhos.maps ? info.caminhos.maps : 'binário automático'})`);
-  else console.warn('⚠ Google Maps Scraper não instalado — extrator do Maps em modo mock.');
+  console.log('✓ Google Maps Scraper instalado com sucesso (binário pronto).');
   if (info.instagram) console.log('✓ igmapper disponível (biblioteca Python)');
-  else console.warn('⚠ igmapper não instalado — extrator do Instagram em modo mock.');
+  else console.warn('⚠ igmapper não instalado — extrator do Instagram em modo mock (rode o install novamente).');
   if (info.aviso) console.warn(`  ${info.aviso}`);
 }
 
@@ -235,7 +255,9 @@ function pythonRun(python, args, opts = {}) {
 }
 
 function pythonDepsOk(python) {
-  const probe = pythonRun(python, ['-c', 'import fastapi, uvicorn, httpx, pydantic'], { stdio: 'pipe' });
+  // igmapper entra na sonda: sem ela o `install` roda o pip do requirements
+  // (que a instala) antes da etapa dos scrapers.
+  const probe = pythonRun(python, ['-c', 'import fastapi, uvicorn, httpx, pydantic, igmapper'], { stdio: 'pipe' });
   return probe.status === 0;
 }
 

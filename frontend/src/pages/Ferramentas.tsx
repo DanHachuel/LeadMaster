@@ -17,7 +17,6 @@ export function Ferramentas({ onConfigSalva }: { onConfigSalva?: (config: AppCon
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [salvando, setSalvando] = useState(false);
   const [testando, setTestando] = useState('');
-  const [baixando, setBaixando] = useState(false);
 
   const carregar = useCallback(async () => {
     const c = await api.config.obter();
@@ -29,29 +28,13 @@ export function Ferramentas({ onConfigSalva }: { onConfigSalva?: (config: AppCon
   }, [carregar, toast]);
 
   // Status automático das ferramentas dos extratores (vem da API; polling
-  // leve enquanto o painel está aberto — react-state-guard).
-  const { data: scrapers, refetch: recarregarScrapers } = useQuery({
+  // leve enquanto o painel está aberto — react-state-guard). A instalação
+  // NÃO é feita pela UI: quem instala é o comando `install` do terminal.
+  const { data: scrapers } = useQuery({
     queryKey: ['scrapers-status'],
     queryFn: () => api.tools.scrapersStatus(),
     refetchInterval: 15000,
   });
-
-  const baixarFerramentas = async () => {
-    setBaixando(true);
-    try {
-      const r = await api.tools.instalarScrapers();
-      await recarregarScrapers();
-      if (r.maps && r.instagram) {
-        toast('sucesso', 'Ferramentas instaladas — os extratores reais estão prontos.');
-      } else {
-        toast('erro', r.aviso || 'Não foi possível instalar as ferramentas — o modo mock continua ativo.');
-      }
-    } catch (e) {
-      toast('erro', e instanceof Error ? e.message : 'Falha ao baixar as ferramentas.');
-    } finally {
-      setBaixando(false);
-    }
-  };
 
   if (!config) {
     return (
@@ -110,26 +93,29 @@ export function Ferramentas({ onConfigSalva }: { onConfigSalva?: (config: AppCon
         <AcaoTestar rotulo="Testar conexão LLM" carregando={testando === 'llm'} onClick={testarLlm} />
       </Cartao>
 
-      {/* Extratores — instalação automática dos scrapers (sem configuração manual) */}
+      {/* Extratores — status automático (instalação é feita pelo comando install) */}
       <Cartao titulo="Extratores de leads" icone="fas fa-magnifying-glass-location">
         <div className="flex flex-wrap items-center gap-3">
           <StatusFerramenta rotulo="Google Maps Scraper" instalado={!!scrapers?.maps} />
           <StatusFerramenta rotulo="igmapper (Instagram)" instalado={!!scrapers?.instagram} />
-          {(!scrapers?.maps || !scrapers?.instagram) && (
-            <button
-              onClick={baixarFerramentas}
-              disabled={baixando}
-              className="px-5 py-2 text-xs font-medium text-white bg-gradient-to-r from-indigo-500 to-purple-500 rounded-lg hover:opacity-90 transition disabled:opacity-60 shadow-sm"
-            >
-              <i className={cn('fas fa-download mr-2', baixando && 'fa-spin')} />
-              {baixando ? 'Baixando...' : 'Baixar Ferramentas Agora'}
-            </button>
-          )}
         </div>
+        {!scrapers?.maps && (
+          <p className="text-xs text-red-600">
+            ❌ Google Maps Scraper não encontrado. Feche o app e rode{' '}
+            <code className="bg-gray-100 rounded px-1 py-0.5 text-[11px]">npx --yes @danhachuel/leadmaster install</code>{' '}
+            no terminal.
+          </p>
+        )}
+        {!scrapers?.instagram && (
+          <p className="text-xs text-red-600">
+            ❌ igmapper não encontrado. Feche o app e rode{' '}
+            <code className="bg-gray-100 rounded px-1 py-0.5 text-[11px]">npx --yes @danhachuel/leadmaster install</code>{' '}
+            no terminal.
+          </p>
+        )}
         <p className="text-[11px] text-gray-400">
-          Instalação automática: o comando <code className="bg-gray-100 rounded px-1">install</code> já baixa essas
-          ferramentas. Sem elas, os extratores funcionam em modo mock (dados de teste) — a extração real é ativada
-          sozinha assim que as ferramentas estão instaladas.
+          Instalação 100% automática: o comando <code className="bg-gray-100 rounded px-1">install</code> baixa essas
+          ferramentas — nada para configurar aqui. Sem elas, os extratores funcionam em modo mock (dados de teste).
         </p>
         <Accordion titulo="Configurações avançadas dos scrapers" icone="fas fa-sliders">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

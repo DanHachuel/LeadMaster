@@ -77,39 +77,97 @@ def test_status_instagram_pela_biblioteca(client, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# Instalação sob demanda (POST /api/tools/install-scrapers)
+# Instalação obrigatória (comando install) — serviço + retry + CLI
 # ---------------------------------------------------------------------------
 
-def test_install_scrapers_baixa_binario(client, monkeypatch):
-    def falso_instalar_maps():
-        _criar_binario_maps()
-        return {"versao": "v9.9.9", "caminho": str(tools.caminho_bin_maps())}
-
-    monkeypatch.setattr(tools, "instalar_maps", falso_instalar_maps)
+def test_instalar_scrapers_baixa_binario(tmp_path, monkeypatch):
+    monkeypatch.setenv("LEADMASTER_HOME", str(tmp_path))
+    monkeypatch.setattr(tools, "instalar_maps", lambda: _criar_binario_maps())
     monkeypatch.setattr(tools, "igmapper_instalado", lambda: True)
 
-    r = client.post("/api/tools/install-scrapers")
-    assert r.status_code == 200
-    corpo = r.json()
-    assert corpo["maps"] is True
-    assert corpo["instagram"] is True
-    assert "mock" not in (corpo.get("aviso") or "").lower()
-    # Estado consistente pelo disco depois da instalação.
-    assert client.get("/api/tools/scrapers-status").json()["maps"] is True
+    resultado = tools.instalar_scrapers()
+    assert resultado["maps"] is True
+    assert resultado["instagram"] is True
+    assert "mock" not in (resultado.get("aviso") or "").lower()
 
 
-def test_install_scrapers_sem_internet_degrada_com_aviso(client, monkeypatch):
-    monkeypatch.setattr(tools, "instalar_maps", lambda: (_ for _ in ()).throw(httpx.ConnectError("sem internet")))
+def test_instalar_scrapers_sem_internet_avisa_mas_nao_levanta(tmp_path, monkeypatch):
+    monkeypatch.setenv("LEADMASTER_HOME", str(tmp_path))
+    monkeypatch.setattr(
+        tools,
+        "instalar_maps",
+        lambda: (_ for _ in ()).throw(httpx.ConnectError("sem internet")),
+    )
     monkeypatch.setattr(tools, "igmapper_instalado", lambda: False)
 
-    r = client.post("/api/tools/install-scrapers")
-    # Degradação graciosa: 200 (não 500), status falso e aviso acionável.
-    assert r.status_code == 200
-    corpo = r.json()
-    assert corpo["maps"] is False
-    assert corpo["instagram"] is False
-    assert "mock" in (corpo.get("aviso") or "").lower()
-    assert "sem internet" in (corpo.get("aviso") or "")
+    resultado = tools.instalar_scrapers(obrigatorio=True)
+    assert resultado["maps"] is False
+    assert "sem internet" in resultado["aviso"]
+    assert "mock" in resultado["aviso"].lower()
+
+
+def test_retry_tenta_tres_vezes_e_desiste(tmp_path, monkeypatch):
+    monkeypatch.setenv("LEADMASTER_HOME", str(tmp_path))
+    tentativas = []
+
+    def sempre_falha():
+        tentativas.append(1)
+        raise httpx.ConnectError("sem internet")
+
+    monkeypatch.setattr(tools, "instalar_maps", sempre_falha)
+    monkeypatch.setattr(tools, "igmapper_instalado", lambda: False)
+    ok, erro = tools.instalar_maps_com_retry(tentativas=3)
+    assert ok is False
+    assert len(tentativas) == 3
+    assert "sem internet" in erro
+
+
+def test_retry_apaga_arquivo_corrompido_entre_tentativas(tmp_path, monkeypatch):
+    monkeypatch.setenv("LEADMASTER_HOME", str(tmp_path))
+    # Download truncado: o arquivo abaixo do mínimo é apagado entre tentativas
+    # e a nova tentativa (que funciona) deixa o binário válido no lugar.
+    corrompido = tools.caminho_bin_maps()
+    corrompido.parent.mkdir(parents=True, exist_ok=True)
+    corrompido.write_bytes(b"0" * 10)  # 10 bytes: abaixo do mínimo
+    chamadas = []
+
+    def falha_uma_vez():
+        chamadas.append(1)
+        if len(chamadas) < 2:
+            raise httpx.ConnectError("oscilar")
+        _criar_binario_maps()
+
+    monkeypatch.setattr(tools, "instalar_maps", falha_uma_vez)
+    ok, erro = tools.instalar_maps_com_retry(tentativas=3)
+    assert ok is True
+    assert erro == ""
+    assert len(chamadas) == 2
+    assert tools.maps_instalado() is True  # binário válido no lugar do corrompido
+
+
+def test_cli_obrigatorio_falha_com_codigo_1(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("LEADMASTER_HOME", str(tmp_path))
+    monkeypatch.setattr(
+        tools,
+        "instalar_maps",
+        lambda: (_ for _ in ()).throw(httpx.ConnectError("sem internet")),
+    )
+    monkeypatch.setattr(tools, "igmapper_instalado", lambda: False)
+    monkeypatch.setattr(sys, "argv", ["services.tools", "instalar", "--obrigatorio"])
+    codigo = tools._main()
+    saida = capsys.readouterr()
+    assert codigo == 1
+    assert "ERRO CRÍTICO" in saida.err
+
+
+def test_cli_status_ok(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("LEADMASTER_HOME", str(tmp_path))
+    monkeypatch.setattr(sys, "argv", ["services.tools", "status"])
+    codigo = tools._main()
+    saida = capsys.readouterr()
+    assert codigo == 0
+    dados = json.loads(saida.out.strip().splitlines()[-1])
+    assert "maps" in dados and "caminhos" in dados
 
 
 def test_cli_do_modulo_tools_status(tmp_path, monkeypatch):

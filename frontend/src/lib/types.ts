@@ -138,8 +138,6 @@ export interface ScrapersStatus {
   instagram: boolean;
   caminhos: { maps: string };
   bin_dir: string;
-  aviso?: string;
-  atualizado?: boolean;
 }
 
 export interface RelatorioResumo {

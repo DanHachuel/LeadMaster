@@ -6,6 +6,37 @@ O formato é baseado no [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.
 A etiqueta visual de versão usa patch de dois dígitos (ex.: `0.1.00`); o registry NPM
 normaliza para a forma canônica (ex.: `0.1.0`).
 
+## [0.1.53] — 2026-12-01
+
+### Alterado (refatoração de UX — instalação 100% automática)
+
+- **`install` agora OBRIGA as ferramentas dos extratores:** o download do
+  Google Maps Scraper deixou de ser "best effort" — é etapa obrigatória com
+  **até 3 tentativas** e verificação de integridade (arquivo abaixo de 10MB =
+  corrompido → apaga e tenta de novo). Falha aborta a instalação com
+  **código 1** e a mensagem:
+  *"❌ ERRO CRÍTICO: Falha ao baixar o Google Maps Scraper. Verifique sua
+  conexão com a internet e rode o install novamente."*
+  Sucesso imprime *"✓ Google Maps Scraper instalado com sucesso (binário
+  pronto)."* — o app fica 100% pronto após o `install`, sem nada manual.
+- **`igmapper` entra na sonda de dependências** do launcher: se faltar, o
+  `install` roda o pip do `requirements.txt` antes dos scrapers.
+- **Botão "Baixar Ferramentas Agora" REMOVIDO da UI** (e a rota
+  `POST /api/tools/install-scrapers` com ele): o usuário não instala nada
+  pela interface. Ferramenta ausente mostra texto vermelho acionável —
+  *"❌ Google Maps Scraper não encontrado. Feche o app e rode
+  `npx --yes @danhachuel/leadmaster install` no terminal."*
+- **`services/tools.py`:** `instalar_scrapers(obrigatorio=...)`,
+  `instalar_maps_com_retry(tentativas=3)` com limpeza de arquivo corrompido
+  entre tentativas; CLI `python -m services.tools instalar --obrigatorio`
+  devolve exit 1 quando o binário não fica pronto.
+- **Testes:** -2 (rotas de instalação removidas) +6 (retry 3×, falha de rede,
+  CLI obrigatório com código 1, CLI status, recuperação de arquivo
+  corrompido). Suíte: **184 passed**.
+- **Validado ao vivo:** `install` completo em home temporário baixa o binário
+  real (71.1MB) e imprime o sucesso; falha simulada (httpx explodindo) →
+  exit 1 com a mensagem crítica.
+
 ## [0.1.52] — 2026-11-30
 
 ### Adicionado

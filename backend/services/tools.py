@@ -99,6 +99,10 @@ def _selecionar_asset(release: dict) -> str | None:
     return None
 
 
+class ExtratorSemAsset(Exception):
+    """Release sem binário compatível com esta plataforma."""
+
+
 def _baixar(url: str, destino: Path) -> None:
     with httpx.stream("GET", url, timeout=MAPS_TIMEOUT_SEGUNDOS, follow_redirects=True) as resposta:
         resposta.raise_for_status()
@@ -106,6 +110,16 @@ def _baixar(url: str, destino: Path) -> None:
         with destino.open("wb") as fh:
             for chunk in resposta.iter_bytes():
                 fh.write(chunk)
+    # Integridade: download truncado/HTML de erro não pode passar por binário.
+    try:
+        tamanho = destino.stat().st_size
+    except OSError:
+        tamanho = 0
+    if tamanho < MAPS_TAMANHO_MINIMO:
+        destino.unlink(missing_ok=True)
+        raise ExtratorSemAsset(
+            f"arquivo baixado tem {tamanho} bytes (mínimo {MAPS_TAMANHO_MINIMO}) — download corrompido"
+        )
     if os.name != "nt":
         destino.chmod(0o755)
 
@@ -142,38 +156,73 @@ def instalar_igmapper() -> dict:
     return {"instalado": True, "acao": "instalado via pip"}
 
 
-class ExtratorSemAsset(Exception):
-    """Release sem binário compatível com esta plataforma."""
+def instalar_maps_com_retry(tentativas: int = 3) -> tuple[bool, str]:
+    """Baixa o binário do Maps com até `tentativas` tentativas.
+
+    Falha de rede, timeout, rate limit ou arquivo corrompido (tamanho abaixo do
+    mínimo) apagam o arquivo parcial e repetem. Devolve (ok, último_erro).
+    """
+    ultimo = ""
+    for tentativa in range(1, max(1, tentativas) + 1):
+        try:
+            instalar_maps()
+            if maps_instalado():
+                return True, ""
+        except Exception as e:  # sem internet, rate limit, release quebrada...
+            ultimo = str(e) or e.__class__.__name__
+        # Apaga qualquer arquivo parcial/corrompido antes de tentar de novo.
+        try:
+            caminho_bin_maps().unlink(missing_ok=True)
+        except OSError:
+            pass
+    return False, ultimo
 
 
-def instalar_scrapers() -> dict:
-    """Instala o que faltar. NUNCA levanta exceção: degrada com aviso."""
+def instalar_scrapers(obrigatorio: bool = False, tentativas: int = 3) -> dict:
+    """Instala o que faltar (Maps com retry; igmapper via pip de emergência).
+
+    `obrigatorio=True` é o modo do comando `install`: a ausência do binário do
+    Maps é FALHA — o dicionário volta com maps=False e o chamador (launcher)
+    aborta a instalação com código 1.
+    """
     aviso = ""
     maps_ok = maps_instalado()
-    ig_ok = igmapper_instalado()
     if not maps_ok:
-        try:
-            info = instalar_maps()
-            maps_ok = maps_instalado()
-            if not maps_ok:
-                aviso = "Download do Google Maps Scraper não produziu um binário válido. "
-        except Exception as e:  # sem internet, rate limit do GitHub, release quebrada...
-            aviso = f"Não foi possível baixar o Google Maps Scraper ({e}). "
-    if not ig_ok:
+        maps_ok, ultimo = instalar_maps_com_retry(tentativas)
+        if not maps_ok:
+            aviso = f"Não foi possível baixar o Google Maps Scraper após {tentativas} tentativas ({ultimo}). "
+    if not igmapper_instalado():
+        # igmapper já vem do requirements.txt (pip do install); aqui é apenas
+        # uma rede de segurança — falha não aborta a instalação.
         try:
             instalar_igmapper()
-            ig_ok = igmapper_instalado()
         except Exception as e:
             aviso += f"igmapper não pôde ser instalado ({e}). "
+    ig_ok = igmapper_instalado()
     if not (maps_ok and ig_ok):
         aviso += "Os extratores seguem em modo mock até as ferramentas serem instaladas."
     return {**status(), "aviso": aviso, "atualizado": True}
 
 
-def _main() -> int:
-    comando = sys.argv[1] if len(sys.argv) > 1 else "status"
+def _main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    comando = "status"
+    obrigatorio = False
+    for arg in argv:
+        if arg == "instalar":
+            comando = "instalar"
+        elif arg == "--obrigatorio":
+            obrigatorio = True
     if comando == "instalar":
-        print(json.dumps(instalar_scrapers()))
+        resultado = instalar_scrapers(obrigatorio=obrigatorio)
+        print(json.dumps(resultado))
+        if obrigatorio and not resultado["maps"]:
+            # Modo install: binário ausente É falha da instalação.
+            print(
+                "ERRO CRÍTICO: Falha ao baixar o Google Maps Scraper.",
+                file=sys.stderr,
+            )
+            return 1
     else:
         print(json.dumps(status()))
     return 0

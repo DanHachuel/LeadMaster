@@ -79,9 +79,10 @@ status de cada uma:
 | Instagram | `lucasoal/igmapper` | existe extração **real** do perfil e da audiência engajada |
 | CNPJ (busca) | URL do provedor (ex.: OpenCNPJ) | busca de empresas de verdade |
 
-- **Status automático:** ✅ Instalado / ❌ Não instalado, com o botão **Baixar
-  Ferramentas Agora** para reinstalar quando precisar (ex.: ficou offline no
-  install).
+- **Status automático:** ✅ Instalado / ❌ Não instalado — a instalação é
+  **obrigatória** e acontece no comando `install` (com até 3 tentativas de
+  download). Se uma ferramenta aparecer como ❌ Não instalado, a tela avisa:
+  feche o app e rode `npx --yes @danhachuel/leadmaster install` no terminal.
 - Sem ferramenta instalada, os extratores funcionam em **modo mock**: geram até
   100 registros fictícios — ideal para você conhecer o fluxo sem bloquear contas.
 - Os campos de **timeout** limitam quanto tempo cada extração pode levar.
