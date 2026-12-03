@@ -6,6 +6,28 @@ O formato é baseado no [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.
 A etiqueta visual de versão usa patch de dois dígitos (ex.: `0.1.00`); o registry NPM
 normaliza para a forma canônica (ex.: `0.1.0`).
 
+## [0.1.55] — 2026-12-03
+
+### Corrigido (identidade do produto)
+
+- **Fim das menções a "PandaNews" em tudo que o usuário vê:** varredura global
+  no repositório e remoção do nome de todos os textos expostos ao usuário
+  final:
+  - **Terminal** (`scripts/cli.mjs`): `→ Subindo servidor local em ... (modo
+    foreground — padrão PandaNews v0.6.12)` virou `(modo foreground)`; a
+    mensagem de encerramento agora diz *"ℹ O terminal fica preso exibindo os
+    logs. Para encerrar, use Ctrl+C."* — sem o parentesco interno;
+  - **Comentários do `cli.mjs`** (arquivo que vai no pacote NPM) e do
+    `Dashboard.tsx`: referências arquiteturais mantidas, nome do produto
+    externo removido;
+  - **CHANGELOG**: entradas históricas reescritas sem o nome (a descrição
+    arquitetural — descartável/vivo — permanece).
+- A referência histórica permanece **apenas** nos arquivos internos de regras
+  (`AGENTS.md`, `.opencode/skills/`) — nunca em UI, terminal ou documentação
+  publicada.
+- Testes: nenhuma asserção validava a string; apenas docstrings/comentários do
+  gate foram limpos. Suíte: **192 passed**.
+
 ## [0.1.54] — 2026-12-01
 
 ### Adicionado (instalador inteligente e idempotente)
@@ -123,7 +145,7 @@ normaliza para a forma canônica (ex.: `0.1.0`).
 
 ### Alterado
 
-- **Launcher de volta ao modelo VIVO/FOREGROUND (padrão PandaNews v0.6.12):**
+- **Launcher de volta ao modelo VIVO/FOREGROUND (v0.1.51):**
   a 0.1.48 havia tornado o launcher descartável (`child.unref()` + prompt
   devolvido); o comportamento correto é o oposto — terminal preso, Ctrl+C
   encerra tudo, `kill` apenas para zumbis. No `scripts/cli.mjs` (`cmdStart`):
@@ -217,7 +239,7 @@ normaliza para a forma canônica (ex.: `0.1.0`).
 
 ### Alterado (refatoração crítica de arquitetura — solução definitiva)
 
-- **Launcher DESCARTÁVEL — padrão PandaNews (fim da novela do terminal):**
+- **Launcher DESCARTÁVEL (fim da novela do terminal):**
   mais de 10 tentativas comprovaram que o terminal (PTY/cmd.exe/`npx.cmd`)
   SEMPRE mata o Node e, com ele, o Python. O terminal preso foi
   **abandonado**; o `start` agora:
@@ -694,7 +716,7 @@ normaliza para a forma canônica (ex.: `0.1.0`).
 
 ### Alterado (refatoração críticâ de arquitetura)
 
-- **Launcher descartável + servidor autônomo (arquitetura PandaNews):** o
+- **Launcher descartável + servidor autônomo:** o
   encerramento silencioso no MobaXterm estava residindo no modelo anterior, que
   mantinha o Node vivo amarrado ao terminal (`stdin.resume`, `setInterval`,
   dummy server, `await new Promise`) e vinculava a morte do Node à do Python.
@@ -1526,7 +1548,7 @@ normaliza para a forma canônica (ex.: `0.1.0`).
 ### Alterado
 
 - Backend de desenvolvimento (uvicorn) agora usa a porta **8010** — a 8000 costuma
-  ser usada por outros serviços locais (ex.: PandaNews), o que causava conflito.
+  ser usada por outros serviços locais, o que causava conflito.
 
 ## [0.1.00] — 2026-10-23
 

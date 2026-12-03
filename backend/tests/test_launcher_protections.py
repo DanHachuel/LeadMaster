@@ -1,7 +1,7 @@
 """Gate de regressão da arquitetura do launcher (scripts/cli.mjs).
 
-Modelo vigente (0.1.49): LAUNCHER VIVO / FOREGROUND (padrão PandaNews
-v0.6.12). A âncora inquebrável é um `setInterval` longo **sem `child.unref()`**
+Modelo vigente (0.1.49): LAUNCHER VIVO / FOREGROUND. A âncora inquebrável é
+um `setInterval` longo **sem `child.unref()`**
 — o terminal fica preso, o prompt só volta pelo Ctrl+C e o `kill` é apenas
 fallback para processos zumbis. O `start`:
   1. sobe o Python com `stdio: ['ignore', logFd, logFd]` (logs em
@@ -49,7 +49,7 @@ def _corpo_cmd_start() -> str:
 
 class TestLauncherProtections:
     # ------------------------------------------------------------------
-    # Espinha dorsal do modelo descartável (PandaNews)
+    # Espinha dorsal do modelo descartável
     # ------------------------------------------------------------------
 
     def test_spawn_desacoplado_stdio_em_arquivo(self):
@@ -63,7 +63,7 @@ class TestLauncherProtections:
         assert "logFd" in corpo
 
     def test_unref_proibido_modelo_vivo(self):
-        # Regra 0.1.49 (padrão PandaNews v0.6.12): launcher VIVO. `child.unref()`
+        # Regra 0.1.49: launcher VIVO. `child.unref()`
         # liberaria o filho e esvaziaria o loop — o terminal voltaria ao prompt.
         codigo = _codigo_sem_comentarios()
         assert "child.unref" not in codigo, "child.unref() voltou (proibido no modelo vivo)"

@@ -10,7 +10,7 @@
  *            à toa). Falha ao baixar uma dependência necessária aborta com
  *            código 1 e mensagem acionável.
  *   start    Sobe o backend FastAPI (serving da UI construída) em FOREGROUND
- *            (modelo vivo, padrão PandaNews v0.6.12): o terminal fica preso
+ *            (modelo vivo/foreground): o terminal fica preso
  *            exibindo os logs e o prompt só volta pelo Ctrl+C (que encerra pai
  *            e filho); `kill` é apenas a limpeza de processos zumbis.
  *            NUNCA abre o navegador; quem abre é o usuário.
@@ -61,7 +61,7 @@ process.on('uncaughtException', (err) => {
 
 // Exit Trace (diagnóstico): encerramentos INESPERADOS (código ≠ 0) mostram
 // EXATAMENTE por que — stack do encerramento e código. Saída com código 0
-// NUNCA é alarme: no modelo DESCARTÁVEL (padrão PandaNews) o `start` encerra
+// NUNCA é alarme: no modelo DESCARTÁVEL o `start` encerra
 // com 0 por design (o prompt volta e o Python segue no ar), e os comandos de
 // tarefa única (install/doctor/help/version/kill) também encerram com 0
 // naturalmente.
@@ -714,7 +714,7 @@ async function procurarInstanciaAtiva(portaInicial, maxTentativas = 10) {
 }
 
 // ---------------------------------------------------------------------------
-// Lock file global (arquitetura "launcher descartável" — padrão PandaNews)
+// Lock file global (arquitetura "launcher descartável")
 //
 // O launcher Node morre depois de subir o servidor; o lock em
 // <home>/leadmaster.pid guarda o PID do backend e a porta para que os
@@ -1068,7 +1068,7 @@ function cmdStart(args) {
     console.log(`→ Python: ${python.cmd} ${python.args.join(' ')} (cwd: ${path.join(runtime, 'backend')})`);
 
     // -------------------------------------------------------------------------
-    // SPAWN TOTALMENTE DESACOPLADO (arquitetura descartável — padrão PandaNews).
+    // SPAWN TOTALMENTE DESACOPLADO (arquitetura descartável).
     // Mais de 10 tentativas comprovaram: o terminal (PTY/cmd.exe/npx.cmd)
     // SEMPRE mata o Node e, com ele, o Python. Por isso o terminal preso foi
     // ABANDONADO (regra inviolável do AGENTS.md): o Python sobe em grupo
@@ -1179,7 +1179,7 @@ function cmdStart(args) {
       process.on('SIGBREAK', () => encerrarSessao(0));
     }
 
-    console.log(`→ Subindo servidor local em ${url} (modo foreground — padrão PandaNews v0.6.12)...`);
+    console.log(`→ Subindo servidor local em ${url} (modo foreground)...`);
     const health = await waitForHealth(porta, 120000);
     if (!health) {
       console.error(`✗ O servidor não respondeu em ${url} dentro do tempo limite.`);
@@ -1197,7 +1197,7 @@ function cmdStart(args) {
     console.log('   Para encerrar, pressione Ctrl+C.');
     console.log('   (janela fechada à força? limpe processos zumbis com: npx --yes @danhachuel/leadmaster kill)');
     console.log('');
-    console.log('ℹ O terminal fica preso exibindo os logs — o prompt só volta pelo Ctrl+C (padrão PandaNews v0.6.12).');
+    console.log('ℹ O terminal fica preso exibindo os logs. Para encerrar, use Ctrl+C.');
     // start.bat nativo: garante que exista (idempotente) e lembra o usuário.
     const startBat = gerarStartBat(home);
     if (startBat) {

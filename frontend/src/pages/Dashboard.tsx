@@ -42,7 +42,7 @@ export function Dashboard({ nomeUsuario }: { nomeUsuario: string }) {
             </span>
           )}
         </div>
-        {/* Modelo vivo/foreground (padrao PandaNews v0.6.12): o terminal fica preso
+        {/* Modelo vivo/foreground: o terminal fica preso
             exibindo os logs; Ctrl+C encerra. Janela fechada a forca deixa o
             servidor no ar - use o kill para limpar processos zumbis. */}
         <p className="mt-1.5 text-xs text-gray-400">
