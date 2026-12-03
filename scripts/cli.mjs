@@ -663,11 +663,14 @@ async function releaseMapsAtual() {
   return res.body;
 }
 
-async function waitForHealth(port, timeoutMs) {
+async function waitForHealth(port, timeoutMs, deveDesistir = null) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const res = await httpGetJson(`http://127.0.0.1:${port}/api/health`, 1000);
     if (res.ok) return res.body;
+    // Regra 0.1.57: se o processo Python já morreu, não esperamos o tempo
+    // limite inteiro — falha na hora com diagnóstico, sem loop de retry.
+    if (deveDesistir && deveDesistir()) return null;
     await sleep(500);
   }
   return null;
@@ -777,6 +780,62 @@ function saudeEhLeadmaster(body) {
   return Boolean(body && (body.versao || body.storage));
 }
 
+/**
+ * Confirma se um PID é do LeadMaster pela linha de comando do processo.
+ *
+ * É a camada que pega o ZUMBI MORTO/TRAVADO: a porta continua ocupada (o socket
+ * do processo morto pode permanecer) mas o `/api/health` não responde — pelo
+ * health ele passa batido e o uvicorn novo falha no bind. Olhando o cmdline
+ * (`uvicorn main:app` + o diretório do runtime) a identidade fica clara.
+ *
+ * Janelas: `Get-CimInstance Win32_Process`; Unix: `ps -p <pid> -o args=`.
+ */
+function processoEhLeadmaster(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    let cmdline = '';
+    if (platform() === 'win32') {
+      const out = execSync(
+        `powershell -NoProfile -Command "(Get-CimInstance Win32_Process -Filter \\"ProcessId = ${pid}\\").CommandLine"`,
+        { windowsHide: true, encoding: 'utf8', timeout: 8000, stdio: ['ignore', 'pipe', 'ignore'] },
+      );
+      cmdline = String(out || '');
+    } else {
+      const out = execSync(`ps -p ${pid} -o args= 2>/dev/null || true`, {
+        encoding: 'utf8',
+        timeout: 8000,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      });
+      cmdline = String(out || '');
+    }
+    const linha = cmdline.toLowerCase();
+    if (!linha.includes('uvicorn')) return false;
+    // Aceita o runtime permanente OU o checkout do repositório.
+    return (
+      linha.includes('leadmaster/.runtime') ||
+      linha.includes('leadmaster\\backend') ||
+      linha.includes('leadmaster/backend') ||
+      linha.includes('\\backend\\main.py') ||
+      linha.includes('/backend/main.py') ||
+      linha.includes('uvicorn main:app')
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * PID do lock file, se ainda existir e bater com a porta/instância.
+ * Rede de segurança final para zumbis cujo cmdline não foi legível.
+ */
+function pidLeadmasterPeloLock(home, porta) {
+  const lock = lerLock(home);
+  if (lock && typeof lock.pid === 'number' && lock.pid > 0 && (!lock.porta || lock.porta === porta)) {
+    return lock.pid;
+  }
+  return null;
+}
+
 function pidsOuvindoPortaWindows(porta) {
   try {
     const out = execSync('netstat -ano', { windowsHide: true, encoding: 'utf8', timeout: 8000 });
@@ -834,20 +893,51 @@ function matarArvoreProcesso(pid) {
 }
 
 /**
+ * Confirma que um PID é do LeadMaster por três camadas independentes:
+ *   1. `/api/health` respondendo com o payload próprio (instância viva);
+ *   2. cmdline do processo (`uvicorn main:app` + caminho do LeadMaster);
+ *   3. lock file do home apontando esse PID.
+ *
+ * As camadas 2 e 3 existem para o ZUMBI MORTO/TRAVADO — health não responde,
+ * mas o socket continua ocupado e o uvicorn novo falharia no bind.
+ * Nenhuma delas sozinha basta para matar: só mata quem é confirmado.
+ */
+async function confirmarLeadmaster(pid, porta, home) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+
+  // 1. health (instância respondendo)
+  const saude = await httpGetJson(`http://127.0.0.1:${porta}/api/health`, 600);
+  if (saude.ok && saudeEhLeadmaster(saude.body)) return true;
+
+  // 2. cmdline do processo
+  if (processoEhLeadmaster(pid)) return true;
+
+  // 3. lock file
+  if (pidLeadmasterPeloLock(home, porta) === pid) return true;
+
+  return false;
+}
+
+/**
  * Kill switch: encerra toda instância anterior do LeadMaster (varre as portas
  * candidatas) antes de subir a nova versão. Portas ocupadas por outros
  * projetos são deixadas em paz (o resolvedor avançará para a próxima porta).
  */
-async function encerrarInstanciaAnterior(portaInicial) {
+async function encerrarInstanciaAnterior(portaInicial, home) {
   let encerrouAlguma = false;
   for (let i = 0; i < UI_PORT_MAX_TENTATIVAS; i++) {
     const porta = portaInicial + i;
-    const saude = await httpGetJson(`http://127.0.0.1:${porta}/api/health`, 600);
-    if (!saude.ok || !saudeEhLeadmaster(saude.body)) continue; // não é LeadMaster — respeitar
     const pids = platform() === 'win32' ? pidsOuvindoPortaWindows(porta) : pidsOuvindoPortaUnix(porta);
     if (pids.length === 0) continue;
-    console.log(`ℹ Instância anterior do LeadMaster detectada na porta ${porta} — encerrando (PID ${pids.join(', ')})...`);
+
+    const amigos = [];
     for (const pid of pids) {
+      if (await confirmarLeadmaster(pid, porta, home)) amigos.push(pid);
+    }
+    if (amigos.length === 0) continue; // não é LeadMaster — respeitar
+
+    console.log(`ℹ Instância anterior do LeadMaster detectada na porta ${porta} — encerrando (PID ${amigos.join(', ')})...`);
+    for (const pid of amigos) {
       if (!matarArvoreProcesso(pid)) {
         console.warn(`⚠ Não foi possível encerrar o PID ${pid} (permissão?). A nova instância usará outra porta.`);
       }
@@ -856,12 +946,44 @@ async function encerrarInstanciaAnterior(portaInicial) {
     // Aguarda o sistema operacional liberar a porta (até ~5s).
     for (let t = 0; t < 10; t++) {
       await sleep(500);
-      const ainda = await httpGetJson(`http://127.0.0.1:${porta}/api/health`, 600);
-      if (!ainda.ok) break;
+      const ainda = platform() === 'win32' ? pidsOuvindoPortaWindows(porta) : pidsOuvindoPortaUnix(porta);
+      if (ainda.length === 0) break;
     }
   }
   if (encerrouAlguma) {
     console.log('✓ Instância anterior encerrada — a versão nova assume o controle.');
+  }
+}
+
+/**
+ * Limpa a porta escolhida IMEDIATAMENTE antes do spawn.
+ *
+ * Sem isso existe uma corrida: `resolverPortaUI` vê a porta livre, mas um zumbi
+ * (ou o próprio lock apontando para outro PID) ocupa o socket milissegundos
+ * depois — o uvicorn nasce, falha no bind e morre. Confirmação tripla antes de
+ * cada spawn: quem é do LeadMaster é morto; quem não é, é respeitado e a porta
+ * é liberada pelo chamador.
+ */
+async function limparPortaAntesDoSpawn(home, porta) {
+  const pids = platform() === 'win32' ? pidsOuvindoPortaWindows(porta) : pidsOuvindoPortaUnix(porta);
+  for (const pid of pids) {
+    if (await confirmarLeadmaster(pid, porta, home)) {
+      console.log(`ℹ Liberando a porta ${porta} — encerrando zumbi do LeadMaster (PID ${pid}).`);
+      matarArvoreProcesso(pid);
+    }
+  }
+  // Porta ainda ocupada por processo de OUTRO projeto: aviso claro, sem matar.
+  const restantes = platform() === 'win32' ? pidsOuvindoPortaWindows(porta) : pidsOuvindoPortaUnix(porta);
+  if (restantes.length > 0) {
+    console.warn(`⚠ Porta ${porta} ocupada por processo que NÃO é do LeadMaster (PID ${restantes.join(', ')}) — respeitado.`);
+    console.warn('  Se a subida falhar, use --port=<numero> para escolher outra porta.');
+  }
+  if (pids.length > 0) {
+    for (let t = 0; t < 10; t++) {
+      await sleep(300);
+      const ainda = platform() === 'win32' ? pidsOuvindoPortaWindows(porta) : pidsOuvindoPortaUnix(porta);
+      if (ainda.length === 0) return;
+    }
   }
 }
 
@@ -908,7 +1030,7 @@ async function cmdInstall(args) {
   // Kill switch (regra inviolável do AGENTS.md): encerra instâncias anteriores
   // ANTES de instalar — libera os arquivos travados no Windows (erro EBUSY do
   // npx ao atualizar por cima de uma instância rodando).
-  await encerrarInstanciaAnterior(portaInicial);
+  await encerrarInstanciaAnterior(portaInicial, home);
 
   ensureHome(home);
   console.log(`✓ Pasta de dados pronta: ${home}`);
@@ -939,7 +1061,7 @@ async function cmdInstall(args) {
   // cli.mjs — .runtime/bin, com os binários dos extratores, é PRESERVADO).
   // Daqui em diante o servidor NUNCA roda de dentro do cache do npx — o EBUSY
   // acaba.
-  await encerrarInstanciaAnterior(portaInicial);
+  await encerrarInstanciaAnterior(portaInicial, home);
   const runtime = copiarParaRuntime(home);
   console.log(`✓ Runtime permanente preparado: ${runtime}`);
 
@@ -985,7 +1107,7 @@ function cmdStart(args) {
     // Kill switch (regra inviolável do AGENTS.md): encerra qualquer instância
     // anterior do LeadMaster (Node + Python) antes de subir a versão nova —
     // nunca deixar a versão antiga no ar nem exibir aviso de reuso.
-    await encerrarInstanciaAnterior(portaInicial);
+    await encerrarInstanciaAnterior(portaInicial, home);
 
     // Porta: primeira livre a partir de 5055 (→ 5056 → 5057 → ...).
     const { porta } = await resolverPortaUI(portaInicial);
@@ -1023,7 +1145,7 @@ function cmdStart(args) {
 
     // Kill switch: se uma instância ANTIGA (runtime anterior) ainda ocupar a
     // porta, ela é encerrada antes da nova assumir — nunca reutilizamos.
-    await encerrarInstanciaAnterior(portaInicial);
+    await encerrarInstanciaAnterior(portaInicial, home);
 
     // Runtime permanente (regra inviolável): o servidor NUNCA roda de dentro
     // do cache do npx (EBUSY na próxima instalação). Sem runtime pronto, o
@@ -1067,15 +1189,26 @@ function cmdStart(args) {
     }
     console.log(`→ Python: ${python.cmd} ${python.args.join(' ')} (cwd: ${path.join(runtime, 'backend')})`);
 
+    // REGRA 0.1.57: a porta é limpa IMEDIATAMENTE antes do spawn — não basta o
+    // kill switch do início (existe corrida entre escolher a porta e o bind).
+    // Zumbi do LeadMaster confirmado é morto aqui; processo de outro projeto é
+    // respeitado (aviso claro). Nada de loop de retry: uma porta limpa, um
+    // spawn, e se falhar o motivo é mostrado.
+    await limparPortaAntesDoSpawn(home, porta);
+
     // -------------------------------------------------------------------------
-    // SPAWN TOTALMENTE DESACOPLADO (arquitetura descartável).
-    // Mais de 10 tentativas comprovaram: o terminal (PTY/cmd.exe/npx.cmd)
-    // SEMPRE mata o Node e, com ele, o Python. Por isso o terminal preso foi
-    // ABANDONADO (regra inviolável do AGENTS.md): o Python sobe em grupo
-    // próprio (detached), com stdio em ARQUIVO (nenhum pipe/inherit para o
-    // terminal) e `child.unref()` — o Node não espera por ele. O launcher
-    // confirma que o servidor subiu (health), imprime o sucesso e encerra: o
-    // terminal devolve o prompt e o Python segue no ar até o comando `kill`.
+    // SPAWN DESACOPLADO (regra 0.1.57): o Python nasce em grupo de processos
+    // próprio (`detached: true` + `windowsHide: true`, nenhuma janela de
+    // console) e com stdio em ARQUIVO (`stdio: ['ignore', logFd, logFd]` —
+    // nenhum pipe para o terminal; os logs vão para backend.log).
+    //
+    // O `child.unref()` desata a vida do Node da vida do Python: a morte do
+    // servidor NÃO encerra mais o terminal. Quem segura o terminal preso é a
+    // ÂNCORA (`setInterval` de 24h) — não o child. Ctrl+C continua encerrando
+    // os dois (`encerrarSessao` mata a árvore com taskkill).
+    //
+    // NUNCA usar aqui: `stdio: 'inherit'`/`'pipe'`, `detached: false` ou
+    // `windowsHide: false` (janela de CMD aparecendo para o usuário).
     // -------------------------------------------------------------------------
     const logDir = path.join(home, 'storage', 'logs');
     mkdirSync(logDir, { recursive: true });
@@ -1097,14 +1230,12 @@ function cmdStart(args) {
       windowsHide: true,               // nunca abre janela de console
     });
     fs.closeSync(logFd);
-    // MODELO PANDA-NEWS v0.6.12: launcher VIVO (foreground). O child NÃO leva
-    // unref() — o Node segue dono da sessão e só encerra pelo Ctrl+C.
-    // stdio em arquivo (nenhum pipe para o terminal) + detached (o Python
-    // sobrevive a um fechamento forçado da janela) permanecem.
-    //
-    // Âncora inquebrável (NUNCA usar unref no child): um setInterval longo
-    // mantém o event loop vivo independentemente do estado do stdin/PTY —
-    // é o que segura o terminal no MobaXterm/cmd/PowerShell.
+    // Regra 0.1.57: `unref()` no child — a vida do Node NÃO depende da vida do
+    // Python. O terminal preso é sustentado pela ÂNCORA abaixo (setInterval de
+    // 24h, sem unref no timer), não pelo child. Antes da 0.1.57 o launcher
+    // amarrava a morte do servidor à morte do terminal (`child.on('exit')` →
+    // `process.exit()`), e um zumbi na porta enterrava o terminal do usuário.
+    child.unref();
     const keepAlive = setInterval(() => {}, 1000 * 60 * 60 * 24); // 24 horas
 
     // Captura de falhas do spawn (regra inviolável): sem listener, um erro
@@ -1124,6 +1255,13 @@ function cmdStart(args) {
     // NÃO está amarrada à do Node — ele vive até o `kill` (ou o kill switch
     // do próximo start).
     let sucessoAnunciado = false;
+    // Regra 0.1.57: a morte do Python NÃO mata mais o terminal. O handler
+    // apenas REGISTRA que o servidor caiu (para o waitForHealth abortar na
+    // hora em vez de esperar 2 minutos) — nenhum `process.exit` aqui.
+    // Quem decide encerrar é o fluxo principal: falha de start (health) ou o
+    // Ctrl+C do usuário. Depois do sucesso, o terminal simplesmente continua
+    // vivo (a âncora é inquebrável).
+    let servidorMorreu = null; // { code, signal } quando o Python cair
     const mostrarFimDoLog = () => {
       try {
         const linhas = readFileSync(logPath, 'utf8').trim().split(/\r?\n/).slice(-12);
@@ -1133,24 +1271,7 @@ function cmdStart(args) {
       }
     };
     child.on('exit', (code, signal) => {
-      const motivo = signal ? `sinal ${signal}` : `código ${code}`;
-      if (!sucessoAnunciado) {
-        // Crash DURANTE a janela de startup: o terminal é liberado COM o
-        // motivo e o fim do backend.log — nunca fingimos sucesso.
-        console.error(`✗ Servidor local encerrou (${motivo}) antes de ficar pronto.`);
-        console.error(`  Veja o log: ${logPath}`);
-        mostrarFimDoLog();
-        removerLock(home);
-        process.exit(code === null || code === undefined ? 1 : code);
-        return;
-      }
-      // Após o sucesso: o servidor morreu — a sessão perdeu o sentido.
-      // A âncora NÃO segura uma sessão sem servidor: avisa e encerra.
-      console.error(`\n✗ Servidor local encerrou (${motivo}) — a sessão será encerrada.`);
-      console.error(`  Veja o log: ${logPath}`);
-      mostrarFimDoLog();
-      removerLock(home);
-      process.exit(code === null || code === undefined ? 1 : code);
+      servidorMorreu = { code, signal };
     });
 
     // Lock global: PID do backend + porta (permite `kill` externo e o kill
@@ -1180,13 +1301,18 @@ function cmdStart(args) {
     }
 
     console.log(`→ Subindo servidor local em ${url} (modo foreground)...`);
-    const health = await waitForHealth(porta, 120000);
+    const health = await waitForHealth(porta, 120000, () => servidorMorreu !== null);
     if (!health) {
-      console.error(`✗ O servidor não respondeu em ${url} dentro do tempo limite.`);
+      if (servidorMorreu) {
+        const motivo = servidorMorreu.signal ? `sinal ${servidorMorreu.signal}` : `código ${servidorMorreu.code}`;
+        console.error(`✗ O processo do servidor encerrou (${motivo}) antes de ficar pronto — nada no ar.`);
+      } else {
+        console.error(`✗ O servidor não respondeu em ${url} dentro do tempo limite.`);
+      }
       console.error(`  Veja o log: ${logPath}`);
       mostrarFimDoLog();
-      pararTudo(1);
-      return;
+      removerLock(home);
+      process.exit(1);
     }
     sucessoAnunciado = true;
 
@@ -1194,18 +1320,18 @@ function cmdStart(args) {
     console.log(`✅ LeadMaster rodando em foreground na porta ${porta}.`);
     console.log(`   Os logs do servidor estão em: ${logPath}`);
     console.log(`   Abra o navegador para usar: ${url}`);
-    console.log('   Para encerrar, pressione Ctrl+C.');
+    console.log('   Para encerrar, pressione Ctrl+C (encerra o servidor também).');
     console.log('   (janela fechada à força? limpe processos zumbis com: npx --yes @danhachuel/leadmaster kill)');
     console.log('');
-    console.log('ℹ O terminal fica preso exibindo os logs. Para encerrar, use Ctrl+C.');
+    console.log('ℹ O terminal fica preso exibindo os logs — a morte do servidor NÃO encerra esta sessão.');
     // start.bat nativo: garante que exista (idempotente) e lembra o usuário.
     const startBat = gerarStartBat(home);
     if (startBat) {
       console.log(`ℹ Início estável no Windows (bypass do npx): ${startBat}`);
     }
-    // MODELO FOREGROUND: a âncora inquebrável (setInterval 24h) mantém o
-    // launcher vivo. NÃO encerrar aqui — a sessão só termina pelo Ctrl+C
-    // (encerrarSessao), por SIGTERM/SIGBREAK ou se o servidor morrer.
+    // MODELO FOREGROUND (regra 0.1.57): a âncora inquebrável (setInterval 24h)
+    // mantém o launcher vivo. NÃO encerrar aqui — a sessão só termina pelo
+    // Ctrl+C (encerrarSessao) ou por SIGTERM/SIGBREAK.
   })().catch((err) => {
     console.error('✗ Erro inesperado ao iniciar:', err && err.message ? err.message : err);
     process.exit(1);
@@ -1235,7 +1361,7 @@ async function cmdKill(args) {
   // lock; sem lock, varre a partir da porta padrão. Processos de outros
   // projetos nunca são tocados.
   const portaBase = lock && lock.porta ? lock.porta : UI_PORT;
-  await encerrarInstanciaAnterior(portaBase);
+  await encerrarInstanciaAnterior(portaBase, home);
   removerLock(home);
 
   if (matouAlgo) {

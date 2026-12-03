@@ -6,6 +6,51 @@ O formato é baseado no [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.
 A etiqueta visual de versão usa patch de dois dígitos (ex.: `0.1.00`); o registry NPM
 normaliza para a forma canônica (ex.: `0.1.0`).
 
+## [0.1.57] — 2026-12-03
+
+### Corrigido (fim do loop de reinicialização e do terminal enterrado)
+
+- **A morte do Python NÃO enterra mais o terminal (causa da frustração):** o
+  launcher prendia a vida do Node à vida do servidor — `child.on('exit')`
+  chamava `process.exit()` (antes e depois do sucesso). Com um zumbi ocupando a
+  porta 5055, o uvicorn nascia, morria no bind e levava o terminal junto.
+  Agora o `child.on('exit')` **apenas registra** `servidorMorreu`; o
+  `waitForHealth` aborta na hora (diagnóstico imediato, sem esperar 2 minutos) e
+  quem encerra a sessão é só o **Ctrl+C** do usuário (ou uma falha real de
+  startup). O terminal preso é sustentado pela **ÂNCORA**
+  (`setInterval` de 24h), não pelo processo filho.
+- **`child.unref()` no spawn (regra 0.1.57):** a vida do Node fica
+  oficialmente desatada da vida do Python. `detached: true`, `windowsHide: true`
+  e `stdio: ['ignore', logFd, logFd]` (logs em `backend.log`) permanecem — o
+  servidor continua em grupo próprio, sobrevivendo ao fechamento da janela.
+- **Kill switch IMEDIATAMENTE antes do spawn — `limparPortaAntesDoSpawn`:**
+  existia corrida entre escolher a porta livre e o bind; a porta é limpa na
+  hora, antes de cada spawn. **Fim do efeito "3 tentativas"**: uma porta limpa,
+  um spawn; se falhar, o motivo é impresso e o launcher para (sem loop).
+- **Zumbi morto/travado agora é detectado (`confirmarLeadmaster`):** o kill
+  switch antigo só reconhecia instância pelo `/api/health` — zumbi sem health
+  passava batido e continue ocupando a porta. Confirmação passa a ter **três
+  camadas independentes**: health com payload próprio, **cmdline do processo**
+  (`uvicorn main:app` + caminho do LeadMaster) e **lock file**. Processos de
+  OUTROS projetos seguem intocados (higiene do AGENTS.md): o launcher avisa de
+  forma visível e usa a próxima porta livre.
+- **Bug latente eliminado:** `pararTudo(1)` era chamado na falha de health mas
+  **não existia** desde a 0.1.51 — a falha de saúde do servidor gerava
+  `ReferenceError` em vez da mensagem acionável.
+- **Comentários contraditórios removidos:** o bloco do spawn afirmava
+  "arquitetura descartável... `child.unref()`" enquanto o código vizinho dizia
+  "NUNCA usar unref no child". Agora um único bloco descreve o modelo real.
+- **README "grita" a regra do `start.bat`:** aviso em destaque no topo da seção
+  de uso — o `npx.cmd` fecha o terminal e mata o processo à força (bug conhecido
+  e inerente ao wrapper), por isso o `start.bat` é o único método de uso diário
+  e o `npx` serve apenas para instalar/atualizar.
+- **Regras e gate atualizados:** `AGENTS.md`, skill `windows-runtime-guard`
+  (§1/§5) e `backend/tests/test_launcher_protections.py` reescritos para o
+  modelo 0.1.57 — o gate agora EXIGE `child.unref()` e a âncora e FALHA se o
+  `process.exit()` voltar a entrar no `child.on('exit')`, se o loop de retry
+  voltar ou se `pararTudo`/`readline`/dummy server/`await new Promise`/
+  `stdin.resume`/`beforeExit` reaparecerem. Suíte: **193 passed**.
+
 ## [0.1.56] — 2026-12-03
 
 ### Corrigido (identidade do produto)

@@ -14,6 +14,23 @@ agentes de IA, cadências de follow-up e WhatsApp — instalável via `npx`,
 
 Requisitos: **Node 18+** e **Python 3.11+** no PATH.
 
+> # 🚨 USE O `start.bat` PARA RODAR NO DIA A DIA — O `npx` NÃO SERVE
+>
+> O **`start.bat`** (criado automaticamente na sua pasta de dados —
+> `Documents\REPOSITORIO\LeadMaster\start.bat`) é o **único método suportado para
+> iniciar o programa**. Ele roda o app direto pelo Node, sem o `npx.cmd` no meio.
+>
+> **Por quê:** o `npx.cmd` no Windows tem um bug conhecido — ele fecha o terminal
+> (PTY) e mata o processo **à força** ao final da tarefa. Não é um erro do
+> LeadMaster e não há como contornar de dentro do Node: são mais de 10
+> tentativas documentadas no histórico do projeto. Por isso **o `npx` existe
+> apenas para instalar e atualizar**.
+>
+> **Windows:** duplo clique no `start.bat` (ou rode no terminal) — o terminal
+> fica preso exibindo os logs; encerre com **`Ctrl+C`**.
+> **Linux/macOS:** `node <home>/.runtime/cli.mjs start` (ou `npx` serve, pois lá
+> o bug não existe).
+
 ```cmd
 :: CMD / MobaXterm (Windows)
 npx.cmd --yes --prefer-online @danhachuel/leadmaster@latest install

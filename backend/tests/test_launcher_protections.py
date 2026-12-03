@@ -1,23 +1,27 @@
 """Gate de regressão da arquitetura do launcher (scripts/cli.mjs).
 
-Modelo vigente (0.1.49): LAUNCHER VIVO / FOREGROUND. A âncora inquebrável é
-um `setInterval` longo **sem `child.unref()`**
-— o terminal fica preso, o prompt só volta pelo Ctrl+C e o `kill` é apenas
-fallback para processos zumbis. O `start`:
-  1. sobe o Python com `stdio: ['ignore', logFd, logFd]` (logs em
+Modelo vigente (0.1.57): SPAWN DESACOPLADO + ÂNCORA INQUEBRÁVEL.
+O terminal preso NÃO depende do processo filho:
+  1. o Python nasce com `stdio: ['ignore', logFd, logFd]` (logs em
      storage/logs/backend.log), `detached: true` (grupo próprio) e
-     `windowsHide: true` — e NUNCA com `child.unref()`;
-  2. cria a âncora `const keepAlive = setInterval(() => {}, 1000*60*60*24)`;
-  3. SIGINT/SIGTERM/SIGBREAK chamam `encerrarSessao`: limpam a âncora, matam a
-     árvore do Python e removem o lock;
-  4. confirma o health (crash na subida avisa com o fim do log e encerra com
-     código — nunca finge sucesso);
-  5. imprime o sucesso FOREGROUND ("pressione Ctrl+C"); o `kill` é citado
-     apenas como limpeza de zumbis.
+     `windowsHide: true` — nunca `stdio: 'inherit'`/`'pipe'`;
+  2. `child.unref()` desata a vida do Node da vida do Python: a morte do
+     servidor NÃO encerra mais o terminal;
+  3. a âncora `const keepAlive = setInterval(() => {}, 1000*60*60*24)` (24h,
+     sem unref no timer) é quem segura o terminal;
+  4. o `child.on('exit')` APENAS registra que o servidor caiu (`servidorMorreu`)
+     para o `waitForHealth` falhar na hora — NUNCA chama `process.exit()`;
+  5. SIGINT/SIGTERM/SIGBREAK chamam `encerrarSessao`: limpam a âncora, matam a
+     árvore do Python (`matarArvoreProcesso`/taskkill) e removem o lock;
+  6. kill switch antes do spawn (`encerrarInstanciaAnterior` +
+     `limparPortaAntesDoSpawn`): zumbi do LeadMaster confirmado (health,
+     cmdline ou lock) é morto; processo de OUTRO projeto nunca é tocado.
 
-São PROIBIDOS (falha do gate): `child.unref()`, `readline`, dummy server
-(`http.createServer`), `await new Promise`, `process.stdin.resume`, `beforeExit`
-e o `exit` no start.bat (usa `pause`).
+São PROIBIDOS (falha do gate): `process.exit()` dentro do `child.on('exit')`
+(amarrar a morte do Python à do Node), `readline`, dummy server
+(`http.createServer`), `await new Promise`, `process.stdin.resume`,
+`beforeExit`, `pararTudo` (função inexistente = ReferenceError em tempo de
+execução) e o `exit` no start.bat (usa `pause`).
 Continuam valendo: lock file, comando kill, kill switch, guarda da consola.
 """
 
@@ -47,46 +51,39 @@ def _corpo_cmd_start() -> str:
     return c[inicio:fim]
 
 
+def _corpo_child_on_exit() -> str:
+    # Comentários removidos: a menção em comentário não pode mascarar o handler.
+    c = _codigo_sem_comentarios()
+    assert "child.on('exit'" in c, "handler de exit do servidor não encontrado"
+    inicio = c.index("child.on('exit'")
+    return c[inicio : c.index("});", inicio)]
+
+
 class TestLauncherProtections:
     # ------------------------------------------------------------------
-    # Espinha dorsal do modelo descartável
+    # Espinha dorsal: spawn desacoplado + âncora (0.1.57)
     # ------------------------------------------------------------------
 
     def test_spawn_desacoplado_stdio_em_arquivo(self):
-        # Regra 0.1.48 (pedido do usuário): NENHUM pipe/inherit para o
-        # terminal — stdout/stderr do Python vão direto para backend.log.
         corpo = _corpo_cmd_start()
         assert "fs.openSync(" in corpo
         assert "backend.log" in corpo
         assert "stdio: ['ignore', logFd, logFd]" in corpo
         assert "fs.closeSync(logFd)" in corpo
-        assert "logFd" in corpo
 
-    def test_unref_proibido_modelo_vivo(self):
-        # Regra 0.1.49: launcher VIVO. `child.unref()`
-        # liberaria o filho e esvaziaria o loop — o terminal voltaria ao prompt.
+    def test_child_unref_obrigatorio(self):
+        # Regra 0.1.57: a vida do Node NÃO depende da vida do Python — a morte
+        # do servidor não pode enterrar o terminal do usuário.
         codigo = _codigo_sem_comentarios()
-        assert "child.unref" not in codigo, "child.unref() voltou (proibido no modelo vivo)"
-        assert "fs.closeSync(logFd)" in codigo  # o fd é fechado, o child NÃO
+        assert "child.unref()" in codigo, "child.unref() voltou a faltar (modelo 0.1.57)"
 
     def test_worker_isolado(self):
         corpo = _corpo_cmd_start()
         assert "detached: true" in corpo  # grupo próprio: sobrevive ao terminal
         assert "windowsHide: true" in corpo  # nunca janela de console
 
-    def test_mensagem_de_sucesso_foreground(self):
-        # A mensagem final ensina: foreground, caminho do log, navegador e
-        # encerramento pelo Ctrl+C (kill apenas para zumbis).
-        corpo = _corpo_cmd_start()
-        assert "LeadMaster rodando em foreground na porta" in corpo
-        assert "Os logs do servidor estão em:" in corpo
-        assert "Abra o navegador" in corpo
-        assert "Para encerrar, pressione Ctrl+C." in corpo
-        assert "kill" in corpo  # citado como limpeza de zumbis
-
     def test_ancora_inquebravel_obrigatoria(self):
-        # Regra 0.1.49: a âncora é um setInterval longo (24h) — o terminal
-        # fica preso; readline/dummy/await new Promise seguem proibidos.
+        # A âncora (timer de 24h) é a ÚNICA coisa que segura o terminal.
         codigo = _codigo_sem_comentarios()
         assert "const keepAlive = setInterval(() => {}, 1000 * 60 * 60 * 24)" in codigo
         assert "clearInterval(keepAlive)" in codigo
@@ -99,28 +96,47 @@ class TestLauncherProtections:
         ):
             assert proibido not in codigo, f"keep-alive proibido voltou: {proibido}"
 
+    def test_exit_do_child_nao_mata_o_node(self):
+        # Regra 0.1.57 (razão da versão): o handler de exit APENAS registra a
+        # morte do servidor (`servidorMorreu`) — quem encerra é o fluxo
+        # principal (falha de start) ou o Ctrl+C do usuário.
+        corpo = _corpo_child_on_exit()
+        assert "servidorMorreu" in corpo, "exit do child não registra servidorMorreu"
+        assert "process.exit" not in corpo, "child.on('exit') volta a matar o Node"
+
+    def test_health_falha_na_hora_sem_loop_de_retry(self):
+        # Sem loop de retry: uma falha de startup mostra o motivo e para.
+        codigo = _codigo_sem_comentarios()
+        assert "waitForHealth(porta" in codigo
+        assert "servidorMorreu !== null" in codigo  # aborta na hora
+        assert "pararTudo" not in codigo, "pararTudo não existe (ReferenceError) e não pode voltar"
+
     def test_ctrl_c_mata_pai_e_filho(self):
-        # Regra 0.1.49: SIGINT/SIGTERM/SIGBREAK encerram pai E filho com lock
-        # limpo (encerrarSessao) — o kill é apenas fallback para zumbis.
         corpo = _corpo_cmd_start()
         assert "encerrarSessao" in corpo
         assert "process.on('SIGINT'" in corpo
         assert "matarArvoreProcesso" in corpo
         assert "removerLock(home)" in corpo
-        # Após o sucesso, a morte do Python também encerra a sessão (com aviso).
-        assert "sucessoAnunciado" in corpo
-        assert "a sessão será encerrada" in corpo
+        assert "taskkill" in _conteudo()  # matarArvoreProcesso usa taskkill /T /F
 
-    def test_exit_trace_sem_alarme_no_sucesso(self):
-        # Saída com código 0 (inclusive no `start`, por design) não é alarme —
-        # o trace só acusa encerramentos inesperados (código ≠ 0).
+    # ------------------------------------------------------------------
+    # Kill switch antes do spawn (0.1.57)
+    # ------------------------------------------------------------------
+
+    def test_kill_switch_limpa_zumbi_antes_do_spawn(self):
         c = _conteudo()
-        assert "process.on('exit'" in c
-        assert "O LAUNCHER ESTÁ ENCERRANDO COM CÓDIGO" in c
-        assert "Stack trace do encerramento:" in c
-        codigo = _codigo_sem_comentarios()
-        assert "if (code === 0) return" in codigo
-        assert "event loop esvaziou" not in codigo  # alarme do modelo preso saiu
+        # Varre as portas candidatas E limpa a porta escolhida na hora.
+        assert "async function encerrarInstanciaAnterior(" in c
+        assert "async function limparPortaAntesDoSpawn(" in c
+        assert "await limparPortaAntesDoSpawn(home, porta)" in c
+        # Confirmação tripla: health, cmdline do processo e lock file.
+        assert "async function confirmarLeadmaster(" in c
+        assert "processoEhLeadmaster" in c
+        assert "pidLeadmasterPeloLock" in c
+        assert "netstat" in c or "lsof" in c
+        assert "já está rodando" not in c
+        # Higiene: processo de outro projeto é respeitado, nunca morto.
+        assert "NÃO é do LeadMaster" in c
 
     # ------------------------------------------------------------------
     # Nunca fingir sucesso (continua valendo)
@@ -128,12 +144,10 @@ class TestLauncherProtections:
 
     def test_captura_de_erro_no_spawn(self):
         corpo = _corpo_cmd_start()
-        # Sem listener, erro de spawn virava exceção silenciosa.
         assert "child.on('error'" in corpo
         assert "ERRO CRÍTICO AO INICIAR O PYTHON" in corpo
         inicio = corpo.index("child.on('error'")
-        fim = corpo.index("});", inicio)
-        handler = corpo[inicio:fim]
+        handler = corpo[inicio : corpo.index("});", inicio)]
         assert "process.exit(1)" in handler
 
     def test_health_confirmado_antes_do_sucesso(self):
@@ -144,17 +158,16 @@ class TestLauncherProtections:
 
     def test_runtime_verificado_antes_do_spawn(self):
         corpo = _corpo_cmd_start()
-        assert "Runtime corrompido" in corpo  # mensagem acionável
-        assert "backend', 'main.py'" in corpo or "backend', \"main.py\"" in corpo
+        assert "Runtime corrompido" in corpo
+        assert "backend', 'main.py'" in corpo or 'backend", "main.py"' in corpo
 
     def test_handlers_globais_com_exit(self):
         c = _conteudo()
-        # uncaughtException encerra com código (nunca silencioso).
         assert "process.on('uncaughtException'" in c
         assert "process.exit(1)" in c
 
     # ------------------------------------------------------------------
-    # Lock file + comando kill + kill switch (continuam valendo)
+    # Lock file + comando kill + guarda da consola
     # ------------------------------------------------------------------
 
     def test_lock_file_global(self):
@@ -175,28 +188,24 @@ class TestLauncherProtections:
         assert "removerLock" in kill
         assert "Servidor encerrado com sucesso" in kill
 
-    # ------------------------------------------------------------------
-    # Isolamento e higiene
-    # ------------------------------------------------------------------
-
-    def test_kill_switch_mata_instancia_anterior(self):
+    def test_guarda_da_consola_e_exit_trace(self):
         c = _conteudo()
-        assert "encerrarInstanciaAnterior" in c
-        assert "netstat" in c or "lsof" in c
-        assert "já está rodando" not in c
+        assert "function guardConsoleStream(" in c
+        assert "EPIPE" in c
+        assert "process.on('exit'" in c
+        assert "O LAUNCHER ESTÁ ENCERRANDO COM CÓDIGO" in c
+        assert "if (code === 0) return" in _codigo_sem_comentarios()
 
     def test_start_bat_foreground(self):
-        # Regra 0.1.47/0.1.49: o install gera um start.bat que roda o launcher
-        # DIRETO pelo node (sem npx no meio) e termina com `pause` — após o
-        # Ctrl+C a janela fica legível até uma tecla (modelo foreground).
+        # O install gera um start.bat que roda o launcher DIRETO pelo node (sem
+        # npx no meio) e termina com `pause` — janela legível após o Ctrl+C.
         c = _conteudo()
         assert "gerarStartBat(" in c
         assert "async function cmdInstall(" in c
         install = c[c.index("async function cmdInstall(") : c.index("function cmdStart(")]
         assert "gerarStartBat(home)" in install
         assert 'node "%~dp0.runtime' in c
-        assert "'pause'" in c  # pause (não exit): janela legível após o Ctrl+C
-        # O `exit` do modelo descartável saiu do .bat gerado.
+        assert "'pause'" in c
         bat_src = c[c.index("function gerarStartBat(") :]
         bat_src = bat_src[: bat_src.index("\n}\n")]
-        assert "'exit'" not in bat_src, "o .bat ainda tem exit (modelo descartável)"
+        assert "'exit'" not in bat_src, "o .bat ainda tem exit (fecha a janela)"

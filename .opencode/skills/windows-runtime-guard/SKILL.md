@@ -32,38 +32,56 @@ estável — o cache do `_npx` troca de hash a cada versão) e o `.bat` o execut
 **direto pelo node**, sem o npx no meio. **O npx deve ser usado APENAS para
 `install` ou atualização de versão.**
 
-## 1. Launcher (`scripts/cli.mjs`) — VIVO/foreground, padrão PandaNews v0.6.12
+## 1. Launcher (`scripts/cli.mjs`) — foreground com filho desacoplado (0.1.57)
 
-O launcher é **VIVO**: o terminal fica preso exibindo os logs, o prompt só
-volta pelo **Ctrl+C**, e o `kill` é **apenas fallback** para zumbis (janela
-fechada à força). A âncora é um `setInterval` longo **sem `child.unref()`**.
+O launcher é **foreground**: o terminal fica preso exibindo os logs e o prompt só
+volta pelo **Ctrl+C**. O `kill` é **apenas fallback** para zumbis (janela
+fechada à força).
 
-- **Spawn em arquivo + grupo próprio, filho REFERENCIADO:** o worker Python
+Regra central: **a vida do Node NÃO depende da vida do Python.** O terminal é
+sustentado pela **ÂNCORA** (`setInterval` de 24h), nunca pelo processo filho.
+Antes da 0.1.57 um `child.on('exit')` chamava `process.exit()` e a morte do
+servidor enterrava o terminal do usuário — isso é PROIBIDO agora.
+
+- **Spawn em arquivo + grupo próprio, filho DESREFERENCIADO:** o worker Python
   nasce com **`stdio: ['ignore', logFd, logFd]`** (stdout/stderr em
   `<home>/storage/logs/backend.log` — nenhum pipe/inherit para o terminal),
   `detached: true` (grupo próprio: sobrevive ao fechamento forçado da janela) e
   `windowsHide: true`. Após o spawn: **`fs.closeSync(logFd)`** e
-  **`child.unref()` é PROIBIDO** — o filho referenciado é parte da âncora.
+  **`child.unref()` OBRIGATÓRIO** — a vida do Node não pode depender da do Python.
 - **Âncora inquebrável (OBRIGATÓRIA):** logo após o spawn,
   `const keepAlive = setInterval(() => {}, 1000 * 60 * 60 * 24);` (24h, sem
-  unref) — segura o event loop independentemente do estado do stdin/PTY.
+  unref) — é ELA que segura o terminal, não o child.
   **PROIBIDOS no código:** `readline`, `http.createServer` (dummy server),
-  `await new Promise(...)`, `process.stdin.resume()`, `beforeExit`.
+  `await new Promise(...)`, `process.stdin.resume()`, `beforeExit` e funções
+  inexistentes chamadas por engano (ex.: `pararTudo`, que gerava
+  `ReferenceError` justamente na falha de health).
+- **Sem loop de retry (regra 0.1.57):** uma porta limpa, um spawn. Se o
+  servidor não sobe, o launcher mostra o motivo e para.
+- **Kill switch IMEDIATAMENTE antes do spawn:** além do `encerrarInstanciaAnterior`
+  no início do `start`, o launcher roda `limparPortaAntesDoSpawn(home, porta)`
+  antes de cada spawn — existe corrida entre escolher a porta livre e o bind, e
+  é aí que o uvicorn morria com "address already in use". Zumbi do LeadMaster é
+  confirmado por **três camadas independentes**: `/api/health` com payload
+  próprio, **cmdline do processo** (`uvicorn main:app` + caminho do LeadMaster)
+  ou o **lock file**. As duas últimas pegam o zumbi morto/travado, que o health
+  sozinho deixava escapar. Processo de OUTRO projeto nunca é tocado.
 - **Ctrl+C encerra pai E filho (OBRIGATÓRIO):** `encerrarSessao` (SIGINT/SIGTERM/
   SIGBREAK) faz `clearInterval(keepAlive)`, mata a árvore do worker
   (`matarArvoreProcesso` — `taskkill /T /F` no Windows) e remove o lock. Mensagem
   final do `start`: foreground na porta X, caminho do log, "abra o navegador",
-  "Para encerrar, pressione Ctrl+C." e o `kill` citado só para zumbis.
-- **Morte do servidor após o sucesso também encerra a sessão** (com aviso e o
-  fim do `backend.log`) — a âncora não segura sessão sem servidor.
+  "Para encerrar, pressione Ctrl+C (encerra o servidor também)." e o `kill`
+  citado só para zumbis.
+- **Morte do servidor NÃO encerra a sessão** (regra 0.1.57): o
+  `child.on('exit')` apenas registra `servidorMorreu` para o `waitForHealth`
+  abortar na hora — nunca chama `process.exit()`.
 - **Nunca fingir sucesso (obrigatório):**
   - **`child.on('error')`** no spawn — erro de subida do Python imprime
     "ERRO CRÍTICO AO INICIAR O PYTHON" com comando tentado, diretório e a dica
     do `doctor` + exit 1;
-  - **`child.on('exit')`** na janela de startup (`sucessoAnunciado` falso):
-    crash do uvicorn imprime o motivo e as últimas linhas do `backend.log`;
   - **`waitForHealth`** confere `/api/health` antes do "✅" — servidor que não
-    sobe mostra o fim do log + exit 1 (lock removido);
+    sobe (ou que morreu na janela de startup) mostra o motivo + o fim do log e
+    encerra com código;
   - **verificação do runtime antes do spawn** (`<runtime>/backend/main.py`) com a
     mensagem acionável *"Runtime corrompido. Rode o comando install novamente"*;
   - `process.on('uncaughtException')` loga **e encerra com código 1**.
@@ -71,8 +89,9 @@ fechada à força). A âncora é um `setInterval` longo **sem `child.unref()`**.
   encerramentos inesperados; código 0 no `start` é o comportamento DESENHADO
   (Ctrl+C) e não é alarme.
 - **start.bat** gerado pelo install roda o launcher DIRETO pelo node (sem npx
-  no meio) e termina com **`pause`** (janela legável após o Ctrl+C) — nunca
-  `exit`.
+  no meio) e termina com **`pause`** (janela legível após o Ctrl+C) — nunca
+  `exit`. **O start.bat é o único método de uso diário: o `npx` sempre fecha o
+  terminal do usuário.**
 
 ## 2. Subprocessos Python
 

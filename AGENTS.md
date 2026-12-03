@@ -181,64 +181,79 @@ indigo/purple apenas na ação principal.
   - saída sempre direcionada a pipes/logs (`stdio` controlado) — nunca janelas
     interativas.
 
-## 🚨 REGRA INVIOLÁVEL: ARQUITETURA DO LAUNCHER (vivo/foreground — padrão PandaNews v0.6.12)
+## 🚨 REGRA INVIOLÁVEL: ARQUITETURA DO LAUNCHER (foreground com filho desacoplado — 0.1.57)
 
-O launcher (`scripts/cli.mjs`) é **VIVO (foreground)**: o terminal fica preso
-exibindo os logs, o prompt só volta pelo **Ctrl+C**, e o comando `kill` é
-**apenas fallback** para limpar processos zumbis (janela fechada à força).
-A âncora é um `setInterval` longo **sem `child.unref()`** — o dono da sessão
-é o Node e ele só encerra por ação do usuário. NÃO pode ser alterado de forma a
-remover estas seis regras:
+O launcher (``scripts/cli.mjs``) é **foreground**: o terminal fica preso exibindo
+os logs e o prompt só volta pelo **Ctrl+C**. O comando ``kill`` é **apenas
+fallback** para limpar processos zumbis (janela fechada à força).
 
-1. **Spawn em arquivo + grupo próprio, filho REFERENCIADO:** o worker Python DEVE
-   nascer com **`stdio: ['ignore', logFd, logFd]`** (stdout/stderr em
-   `<home>/storage/logs/backend.log` — nenhum `pipe`/`inherit` para o terminal),
-   `detached: true` (grupo próprio: sobrevive ao fechamento forçado da janela) e
-   `windowsHide: true` (nunca janela de console). Após o spawn o launcher DEVE
-   chamar **`fs.closeSync(logFd)`** e é **PROIBIDO** chamar **`child.unref()`** —
-   o filho referenciado é parte da âncora. Também são **PROIBIDOS**
-   `detached: false` e pipe/encaminhamento manual no stdio do servidor.
+Regra central (0.1.57): **a vida do Node NÃO depende da vida do Python.** O
+terminal é sustentado pela **ÂNCORA** (``setInterval`` de 24h), nunca pelo
+processo filho — a morte do servidor não enterra mais o terminal do usuário.
+NÃO pode ser alterado de forma a remover estas seis regras:
+
+1. **Spawn em arquivo + grupo próprio, filho DESREFERENCIADO:** o worker Python
+   DEVE nascer com **``stdio: ['ignore', logFd, logFd]``** (stdout/stderr em
+   ``<home>/storage/logs/backend.log`` — nenhum ``pipe``/``inherit`` para o
+   terminal), ``detached: true`` (grupo próprio: sobrevive ao fechamento forçado
+   da janela) e ``windowsHide: true`` (nunca janela de console). Após o spawn o
+   launcher DEVE chamar **``fs.closeSync(logFd)``** e DEVE chamar
+   **``child.unref()``**. São **PROIBIDOS**: ``detached: false``,
+   pipe/encaminhamento manual no stdio do servidor e ``child.on('exit')``
+   chamando ``process.exit()`` (amarrar a morte do Python à do Node foi
+   exatamente o bug que enterrava o terminal na 0.1.54).
 2. **Âncora inquebrável (terminal preso):** logo após o spawn o launcher DEVE
-   criar `const keepAlive = setInterval(() => {}, 1000 * 60 * 60 * 24);`
-   (24h, **sem** `unref`). São **PROIBIDOS** no código do launcher:
-   `readline`, `http.createServer` (dummy server), `await new Promise(...)`,
-   `process.stdin.resume()` e `beforeExit`. Após a mensagem de sucesso o
-   launcher **permanece vivo** (o prompt só volta pelo Ctrl+C); ensinar Ctrl+C
+   criar ``const keepAlive = setInterval(() => {}, 1000 * 60 * 60 * 24);``
+   (24h, **sem** ``unref``). São **PROIBIDOS** no código do launcher:
+   ``readline``, ``http.createServer`` (dummy server), ``await new Promise(...)``,
+   ``process.stdin.resume()``, ``beforeExit`` e qualquer função inexistente
+   chamada por engano (ex.: ``pararTudo`` na 0.1.51-0.1.56 gerava
+   ``ReferenceError`` justamente na falha de health). Após a mensagem de sucesso
+   o launcher **permanece vivo** (o prompt só volta pelo Ctrl+C); ensinar Ctrl+C
    como forma de encerramento é **OBRIGATÓRIO**.
-3. **Ctrl+C encerra pai E filho:** `encerrarSessao` (SIGINT/SIGTERM/SIGBREAK)
-   limpa a âncora (`clearInterval`), mata a árvore do worker
-   (`matarArvoreProcesso` — `taskkill /T /F` no Windows) e remove o lock. Após
-   o sucesso, a morte do servidor também encerra a sessão com aviso (a âncora
-   não segura sessão sem servidor). Crash na janela de startup nunca finge
-   sucesso: imprime o motivo e o fim do `backend.log` e encerra com código.
-4. **Lock file global:** o start DEVE gravar `<home>/leadmaster.pid`
-   (`{pid, porta, versao, iniciado_em}`) e o `kill` DEVE lê-lo. Lock ausente
-   ou corrompido nunca impede o arranque (best-effort).
-5. **Comando `kill`/`stop` é FALLBACK de zumbis:** o worker (grupo isolado)
-   sobrevive ao fechamento forçado da janela — o `kill` mata a árvore do PID
-   do lock (`taskkill /F /T /PID` no Windows, `kill -9` no Unix), roda a rede de
-   segurança por porta, remove o lock e imprime "Servidor encerrado com
-   sucesso". A mensagem final do `start` e a UI ensinam o **Ctrl+C** e citam o
-   `kill` apenas para zumbis.
+3. **Ctrl+C encerra pai E filho:** ``encerrarSessao`` (SIGINT/SIGTERM/SIGBREAK)
+   limpa a âncora (``clearInterval``), mata a árvore do worker
+   (``matarArvoreProcesso`` — ``taskkill /T /F`` no Windows) e remove o lock.
+   O ``child.on('exit')`` apenas registra ``servidorMorreu`` — o
+   ``waitForHealth`` aborta na hora (diagnóstico imediato, sem loop de retry) e
+   **nunca finge sucesso**: se o servidor não sobe, imprime o motivo e o fim do
+   ``backend.log``. **Sem loop de retry**: uma porta limpa, um spawn; falhou,
+   mostrou o motivo e parou.
+4. **Kill switch IMEDIATAMENTE antes do spawn:** além do ``encerrarInstanciaAnterior``
+   no início do ``start``, o launcher DEVE rodar
+   ``limparPortaAntesDoSpawn(home, porta)`` antes de cada spawn — existe corrida
+   entre escolher a porta livre e o bind, e é aí que o uvicorn morria com
+   "address already in use". Zumbi do LeadMaster é confirmado por **três camadas
+   independentes**: ``/api/health`` com payload próprio, **cmdline do processo**
+   (``uvicorn main:app`` + caminho do LeadMaster) ou **lock file**. As duas
+   últimas pegam o zumbi morto/travado, que o health sozinho deixava escapar.
+5. **Comando ``kill``/``stop`` é FALLBACK de zumbis:** o worker (grupo isolado)
+   sobrevive ao fechamento forçado da janela — o ``kill`` mata a árvore do PID
+   do lock (``taskkill /F /T /PID`` no Windows, ``kill -9`` no Unix), roda a rede
+   de segurança por porta, remove o lock e imprime "Servidor encerrado com
+   sucesso". A mensagem final do ``start`` e a UI ensinam o **Ctrl+C** e citam o
+   ``kill`` apenas para zumbis.
 6. **Isolamento, higiene e guarda da consola:** o worker nasce em grupo próprio
-   com `windowsHide: true`; o kill switch (iniciado no `install` e no `start`)
-   encerra instâncias anteriores do LeadMaster — descoberta por `netstat -ano`
-   (Windows) / `lsof -ti:porta` (Unix) seguida de `taskkill /F /T /PID` ou
-   `kill -9`, **somente** para processos confirmados como LeadMaster
-   (`/api/health` com payload próprio + PID dono da porta); processos de outros
-   projetos nunca são tocados (o launcher avança para a próxima porta livre).
-   A mensagem "já está rodando" é PROIBIDA. `guardConsoleStream` NUNCA deve ser
-   removida — ignora `EPIPE` no `'error'` dos streams e espelha a saída em
-   `storage/logs/launcher_console.log`. O Exit Trace (`process.on('exit')`)
+   com ``windowsHide: true``; o kill switch encerra instâncias anteriores —
+   descoberta por ``netstat -ano`` (Windows) / ``lsof -ti:porta`` (Unix) seguida
+   de ``taskkill /F /T /PID`` ou ``kill -9``, **somente** para processos
+   CONFIRMADOS como LeadMaster (health, cmdline ou lock); **processos de outros
+   projetos NUNCA são tocados** — nesse caso o launcher avisa de forma visível e
+   avança para a próxima porta livre. A mensagem "já está rodando" é PROIBIDA.
+   ``guardConsoleStream`` NUNCA deve ser removida — ignora ``EPIPE`` no
+   ``'error'`` dos streams e espelha a saída em
+   ``storage/logs/launcher_console.log``. O Exit Trace (``process.on('exit')``)
    registra stack e código em encerramentos inesperados; a saída com código 0
-   **no `start`** é o comportamento DESENHADO (Ctrl+C) e não é alarme.
+   **no ``start``** é o comportamento DESENHADO (Ctrl+C) e não é alarme.
 
-Gate de regressão: `backend/tests/test_launcher_protections.py` falha se o
-`stdio: ['ignore', logFd, logFd]`, o `fs.closeSync(logFd)`, a âncora
-`setInterval`, o `encerrarSessao`, a mensagem foreground com Ctrl+C, o lock
-file, o `kill` ou o start.bat com `pause` desaparecerem — e falha se qualquer
-proibido voltar (`child.unref()`, `readline`, `http.createServer`,
-`await new Promise`, `stdin.resume`, `beforeExit`).
+Gate de regressão: ``backend/tests/test_launcher_protections.py`` falha se o
+``stdio: ['ignore', logFd, logFd]``, o ``fs.closeSync(logFd)``, o
+``child.unref()``, a âncora ``setInterval``, o ``encerrarSessao``, a limpeza de
+porta antes do spawn (``limparPortaAntesDoSpawn``), o lock file, o ``kill`` ou o
+start.bat com ``pause`` desaparecerem — e falha se qualquer proibido voltar
+(``process.exit`` dentro do ``child.on('exit')``, ``readline``,
+``http.createServer``, ``await new Promise``, ``process.stdin.resume``,
+``beforeExit``, ``pararTudo``).
 
 ### Runtime permanente — terminantemente proibido executar do cache do npx
 
