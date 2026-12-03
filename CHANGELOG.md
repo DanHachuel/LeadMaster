@@ -6,27 +6,28 @@ O formato é baseado no [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.
 A etiqueta visual de versão usa patch de dois dígitos (ex.: `0.1.00`); o registry NPM
 normaliza para a forma canônica (ex.: `0.1.0`).
 
-## [0.1.55] — 2026-12-03
+## [0.1.56] — 2026-12-03
 
 ### Corrigido (identidade do produto)
 
-- **Fim das menções a "PandaNews" em tudo que o usuário vê:** varredura global
-  no repositório e remoção do nome de todos os textos expostos ao usuário
-  final:
-  - **Terminal** (`scripts/cli.mjs`): `→ Subindo servidor local em ... (modo
-    foreground — padrão PandaNews v0.6.12)` virou `(modo foreground)`; a
-    mensagem de encerramento agora diz *"ℹ O terminal fica preso exibindo os
-    logs. Para encerrar, use Ctrl+C."* — sem o parentesco interno;
+- **Varredura global de identidade:** referências a projetos externos foram
+  removidas de **tudo** que o usuário final vê — terminal, interface e
+  documentação publicada (esta entrada reescreve a 0.1.55 para também não
+  citar o nome):
+  - **Terminal** (`scripts/cli.mjs`): a linha de subida agora diz apenas
+    *"(modo foreground)"* e a mensagem de encerramento ensina
+    *"ℹ O terminal fica preso exibindo os logs. Para encerrar, use Ctrl+C."*;
   - **Comentários do `cli.mjs`** (arquivo que vai no pacote NPM) e do
-    `Dashboard.tsx`: referências arquiteturais mantidas, nome do produto
-    externo removido;
-  - **CHANGELOG**: entradas históricas reescritas sem o nome (a descrição
-    arquitetural — descartável/vivo — permanece).
+    `Dashboard.tsx`: descrição arquitetural mantida, nome do produto externo
+    removido;
+  - **CHANGELOG**: entradas históricas reescritas sem o nome (a arquitetura —
+    descartável/vivo — permanece descrita).
 - A referência histórica permanece **apenas** nos arquivos internos de regras
-  (`AGENTS.md`, `.opencode/skills/`) — nunca em UI, terminal ou documentação
-  publicada.
-- Testes: nenhuma asserção validava a string; apenas docstrings/comentários do
-  gate foram limpos. Suíte: **192 passed**.
+  (`AGENTS.md`, `.opencode/skills/`) — nunca em UI, terminal ou docs públicas.
+- Testes: nenhuma asserção validava a string; apenas docstrings do gate foram
+  limpos. Suíte: **192 passed**.
+- **Validado ao vivo:** start 0.1.55 com o terminal exibindo *"✅ LeadMaster
+  rodando em foreground na porta 5055."* e zero menções externas; health 200.
 
 ## [0.1.54] — 2026-12-01
 
