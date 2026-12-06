@@ -1,28 +1,28 @@
 """Gate de regressão da arquitetura do launcher (scripts/cli.mjs).
 
-Modelo vigente (0.1.57): SPAWN DESACOPLADO + ÂNCORA INQUEBRÁVEL.
-O terminal preso NÃO depende do processo filho:
-  1. o Python nasce com `stdio: ['ignore', logFd, logFd]` (logs em
-     storage/logs/backend.log), `detached: true` (grupo próprio) e
-     `windowsHide: true` — nunca `stdio: 'inherit'`/`'pipe'`;
-  2. `child.unref()` desata a vida do Node da vida do Python: a morte do
-     servidor NÃO encerra mais o terminal;
-  3. a âncora `const keepAlive = setInterval(() => {}, 1000*60*60*24)` (24h,
-     sem unref no timer) é quem segura o terminal;
-  4. o `child.on('exit')` APENAS registra que o servidor caiu (`servidorMorreu`)
-     para o `waitForHealth` falhar na hora — NUNCA chama `process.exit()`;
-  5. SIGINT/SIGTERM/SIGBREAK chamam `encerrarSessao`: limpam a âncora, matam a
-     árvore do Python (`matarArvoreProcesso`/taskkill) e removem o lock;
-  6. kill switch antes do spawn (`encerrarInstanciaAnterior` +
-     `limparPortaAntesDoSpawn`): zumbi do LeadMaster confirmado (health,
-     cmdline ou lock) é morto; processo de OUTRO projeto nunca é tocado.
+Modelo vigente (0.1.59): FOREGROUND ESTRITO — regra de ouro do usuário.
+O terminal NUNCA é liberado e o app é encerrado com **Ctrl+C**.
 
-São PROIBIDOS (falha do gate): `process.exit()` dentro do `child.on('exit')`
-(amarrar a morte do Python à do Node), `readline`, dummy server
-(`http.createServer`), `await new Promise`, `process.stdin.resume`,
-`beforeExit`, `pararTudo` (função inexistente = ReferenceError em tempo de
-execução) e o `exit` no start.bat (usa `pause`).
-Continuam valendo: lock file, comando kill, kill switch, guarda da consola.
+  1. spawn do Python com **`stdio: 'inherit'`** — os logs aparecem no terminal
+     e o console é compartilhado, então o Ctrl+C alcança Node E Python;
+  2. `detached: true` (grupo de processos próprio) + `windowsHide: true`
+     (nunca janela de console);
+  3. **`child.unref()` é PROIBIDO** — o Node referencia o filho; usá-lo fez o
+     prompt voltar enquanto o servidor seguia no ar (regressão da 0.1.57);
+  4. âncora **`const keepAlive = setInterval(() => {}, 1000*60*60*24)`** (24h,
+     sem unref no timer) mantém o terminal preso;
+  5. **SIGINT/SIGTERM/SIGBREAK** chamam `encerrarSessao`: limpam a âncora, matam
+     a árvore do Python (`matarArvoreProcesso`/`taskkill /T /F`) e removem o
+     lock;
+  6. **nenhum `process.exit(0)` no caminho de sucesso** — o processo só morre
+     pelo Ctrl+C do usuário ou por erro fatal.
+
+São PROIBIDOS (falha do gate): `child.unref()`, stdio em arquivo no `start`
+(`stdio: ['ignore', logFd, logFd]`), `process.exit(0)` após o sucesso,
+`readline`, dummy server (`http.createServer`), `await new Promise`,
+`process.stdin.resume`, `beforeExit` e funções inexistentes chamadas por
+engano (`pararTudo`). Continuam valendo: lock file, comando kill, kill switch,
+guarda da consola e start.bat com `pause`.
 """
 
 import re
@@ -51,39 +51,46 @@ def _corpo_cmd_start() -> str:
     return c[inicio:fim]
 
 
-def _corpo_child_on_exit() -> str:
-    # Comentários removidos: a menção em comentário não pode mascarar o handler.
-    c = _codigo_sem_comentarios()
-    assert "child.on('exit'" in c, "handler de exit do servidor não encontrado"
-    inicio = c.index("child.on('exit'")
-    return c[inicio : c.index("});", inicio)]
+def _trecho_do_spawn() -> str:
+    """Do spawn até a âncora — onde valem as regras de stdio/unref."""
+    corpo = _corpo_cmd_start()
+    inicio = corpo.index("const child = spawn(")
+    return corpo[inicio : corpo.index("child.on('error'")]
+
+
+def _pos_sucesso() -> str:
+    """Trecho entre o anúncio de sucesso e o `.catch()` de erro fatal.
+
+    É o caminho "servidor no ar": aí nenhuma saída de processo é permitida — o
+    app só morre pelo Ctrl+C do usuário."""
+    corpo = _corpo_cmd_start()
+    inicio = corpo.index("sucessoAnunciado = true")
+    fim = corpo.index("})().catch(")
+    return corpo[inicio:fim]
 
 
 class TestLauncherProtections:
     # ------------------------------------------------------------------
-    # Espinha dorsal: spawn desacoplado + âncora (0.1.57)
+    # Espinha dorsal do FOREGROUND ESTRITO (0.1.59)
     # ------------------------------------------------------------------
 
-    def test_spawn_desacoplado_stdio_em_arquivo(self):
-        corpo = _corpo_cmd_start()
-        assert "fs.openSync(" in corpo
-        assert "backend.log" in corpo
-        assert "stdio: ['ignore', logFd, logFd]" in corpo
-        assert "fs.closeSync(logFd)" in corpo
+    def test_stdio_inherit_obrigatorio(self):
+        # Regra de ouro: o terminal HERDA o stdio — logs na tela e Ctrl+C
+        # alcança Node e Python. Stdio em arquivo enterrava o terminal mudo.
+        assert "stdio: 'inherit'" in _trecho_do_spawn(), "stdio: 'inherit' desapareceu do start"
 
-    def test_child_unref_obrigatorio(self):
-        # Regra 0.1.57: a vida do Node NÃO depende da vida do Python — a morte
-        # do servidor não pode enterrar o terminal do usuário.
+    def test_child_unref_proibido(self):
+        # A regressão da 0.1.57: unref esvaziou a sessão e o prompt voltou
+        # enquanto o servidor seguia no ar.
         codigo = _codigo_sem_comentarios()
-        assert "child.unref()" in codigo, "child.unref() voltou a faltar (modelo 0.1.57)"
+        assert "child.unref" not in codigo, "child.unref() voltou (proibido no foreground estrito)"
 
-    def test_worker_isolado(self):
-        corpo = _corpo_cmd_start()
-        assert "detached: true" in corpo  # grupo próprio: sobrevive ao terminal
-        assert "windowsHide: true" in corpo  # nunca janela de console
+    def test_worker_isolado_sem_janela(self):
+        trecho = _trecho_do_spawn()
+        assert "detached: true" in trecho    # grupo de processos próprio
+        assert "windowsHide: true" in trecho  # nunca abre janela de console
 
     def test_ancora_inquebravel_obrigatoria(self):
-        # A âncora (timer de 24h) é a ÚNICA coisa que segura o terminal.
         codigo = _codigo_sem_comentarios()
         assert "const keepAlive = setInterval(() => {}, 1000 * 60 * 60 * 24)" in codigo
         assert "clearInterval(keepAlive)" in codigo
@@ -96,28 +103,33 @@ class TestLauncherProtections:
         ):
             assert proibido not in codigo, f"keep-alive proibido voltou: {proibido}"
 
-    def test_exit_do_child_nao_mata_o_node(self):
-        # Regra 0.1.57 (razão da versão): o handler de exit APENAS registra a
-        # morte do servidor (`servidorMorreu`) — quem encerra é o fluxo
-        # principal (falha de start) ou o Ctrl+C do usuário.
-        corpo = _corpo_child_on_exit()
-        assert "servidorMorreu" in corpo, "exit do child não registra servidorMorreu"
-        assert "process.exit" not in corpo, "child.on('exit') volta a matar o Node"
-
-    def test_health_falha_na_hora_sem_loop_de_retry(self):
-        # Sem loop de retry: uma falha de startup mostra o motivo e para.
-        codigo = _codigo_sem_comentarios()
-        assert "waitForHealth(porta" in codigo
-        assert "servidorMorreu !== null" in codigo  # aborta na hora
-        assert "pararTudo" not in codigo, "pararTudo não existe (ReferenceError) e não pode voltar"
-
     def test_ctrl_c_mata_pai_e_filho(self):
         corpo = _corpo_cmd_start()
         assert "encerrarSessao" in corpo
         assert "process.on('SIGINT'" in corpo
         assert "matarArvoreProcesso" in corpo
-        assert "removerLock(home)" in corpo
         assert "taskkill" in _conteudo()  # matarArvoreProcesso usa taskkill /T /F
+        assert "removerLock(home)" in corpo
+        # O handler do Ctrl+C limpa a âncora e encerra o Node de propósito.
+        handler = corpo[corpo.index("const encerrarSessao =") : corpo.index("process.on('SIGINT'")]
+        assert "clearInterval(keepAlive)" in handler
+        assert "process.exit(codigo)" in handler
+
+    def test_sem_exit_no_caminho_de_sucesso(self):
+        # Depois do "✅" o processo só morre pelo Ctrl+C ou por erro fatal.
+        # `process.exit(1)` no `.catch()` do IIFE permanece permitido (erro
+        # inesperado) — o que não pode é sair no caminho de sucesso.
+        assert "process.exit(" not in _pos_sucesso(), "process.exit() no caminho de sucesso libera o terminal"
+
+    def test_sem_stdio_em_arquivo_no_start(self):
+        codigo = _codigo_sem_comentarios()
+        assert "stdio: ['ignore', logFd, logFd]'" not in codigo, "stdio em arquivo voltou no start"
+
+    def test_health_falha_sem_loop_de_retry(self):
+        codigo = _codigo_sem_comentarios()
+        assert "waitForHealth(porta" in codigo
+        assert "servidorMorreu !== null" in codigo  # aborta na hora
+        assert "pararTudo" not in codigo, "pararTudo não existe (ReferenceError) e não pode voltar"
 
     # ------------------------------------------------------------------
     # Kill switch antes do spawn (0.1.57)
@@ -125,18 +137,15 @@ class TestLauncherProtections:
 
     def test_kill_switch_limpa_zumbi_antes_do_spawn(self):
         c = _conteudo()
-        # Varre as portas candidatas E limpa a porta escolhida na hora.
         assert "async function encerrarInstanciaAnterior(" in c
         assert "async function limparPortaAntesDoSpawn(" in c
         assert "await limparPortaAntesDoSpawn(home, porta)" in c
-        # Confirmação tripla: health, cmdline do processo e lock file.
         assert "async function confirmarLeadmaster(" in c
         assert "processoEhLeadmaster" in c
         assert "pidLeadmasterPeloLock" in c
         assert "netstat" in c or "lsof" in c
         assert "já está rodando" not in c
-        # Higiene: processo de outro projeto é respeitado, nunca morto.
-        assert "NÃO é do LeadMaster" in c
+        assert "NÃO é do LeadMaster" in c  # higiene: outro projeto é respeitado
 
     # ------------------------------------------------------------------
     # Nunca fingir sucesso (continua valendo)
@@ -146,15 +155,14 @@ class TestLauncherProtections:
         corpo = _corpo_cmd_start()
         assert "child.on('error'" in corpo
         assert "ERRO CRÍTICO AO INICIAR O PYTHON" in corpo
-        inicio = corpo.index("child.on('error'")
-        handler = corpo[inicio : corpo.index("});", inicio)]
+        handler = corpo[corpo.index("child.on('error'") : corpo.index("});", corpo.index("child.on('error'"))]
         assert "process.exit(1)" in handler
 
     def test_health_confirmado_antes_do_sucesso(self):
         corpo = _corpo_cmd_start()
         assert "waitForHealth(" in corpo
-        assert "não respondeu" in corpo  # falha do health é acionável
-        assert "backend.log" in corpo    # falha aponta para o log
+        assert "não respondeu" in corpo
+        assert "terminal" in corpo  # a falha aponta a saída visível no terminal
 
     def test_runtime_verificado_antes_do_spawn(self):
         corpo = _corpo_cmd_start()
@@ -197,8 +205,6 @@ class TestLauncherProtections:
         assert "if (code === 0) return" in _codigo_sem_comentarios()
 
     def test_start_bat_foreground(self):
-        # O install gera um start.bat que roda o launcher DIRETO pelo node (sem
-        # npx no meio) e termina com `pause` — janela legível após o Ctrl+C.
         c = _conteudo()
         assert "gerarStartBat(" in c
         assert "async function cmdInstall(" in c

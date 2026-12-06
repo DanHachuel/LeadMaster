@@ -1197,24 +1197,27 @@ function cmdStart(args) {
     await limparPortaAntesDoSpawn(home, porta);
 
     // -------------------------------------------------------------------------
-    // SPAWN DESACOPLADO (regra 0.1.57): o Python nasce em grupo de processos
-    // próprio (`detached: true` + `windowsHide: true`, nenhuma janela de
-    // console) e com stdio em ARQUIVO (`stdio: ['ignore', logFd, logFd]` —
-    // nenhum pipe para o terminal; os logs vão para backend.log).
-    //
-    // O `child.unref()` desata a vida do Node da vida do Python: a morte do
-    // servidor NÃO encerra mais o terminal. Quem segura o terminal preso é a
-    // ÂNCORA (`setInterval` de 24h) — não o child. Ctrl+C continua encerrando
-    // os dois (`encerrarSessao` mata a árvore com taskkill).
-    //
-    // NUNCA usar aqui: `stdio: 'inherit'`/`'pipe'`, `detached: false` ou
-    // `windowsHide: false` (janela de CMD aparecendo para o usuário).
+    // FOREGROUND ESTRITO (regra de ouro 0.1.59) — ver o bloco do spawn abaixo.
+    // Resumo: `stdio: 'inherit'` (logs no terminal + Ctrl+C alcança Node e
+    // Python), `detached: true` (grupo próprio) e `windowsHide: true` (nunca
+    // janela de console). PROIBIDOS: `child.unref()`, stdio em arquivo no
+    // `start` e `detached: false`.
     // -------------------------------------------------------------------------
-    const logDir = path.join(home, 'storage', 'logs');
-    mkdirSync(logDir, { recursive: true });
-    const logPath = path.join(logDir, 'backend.log');
-    const logFd = fs.openSync(logPath, 'a');
-
+    // -------------------------------------------------------------------------
+    // FOREGROUND ESTRITO (regra de ouro 0.1.59): o terminal NUNCA é liberado.
+    // O usuário encerra o app com Ctrl+C — e o Ctrl+C mata o Node E o Python.
+    //
+    //   stdio: 'inherit'  → o Python escreve os logs NO terminal e compartilha
+    //                       o console: o Ctrl+C alcança os dois processos.
+    //   detached: true    → grupo de processos próprio (o Python não morre por
+    //                       acidente quando o wrapper do npx fecha a PTY).
+    //   windowsHide: true → nunca abre janela de console.
+    //
+    // PROIBIDOS neste bloco (gate quebra): `child.unref()` (o Node precisa
+    // saber que o filho existe), `stdio: ['ignore', logFd, logFd]` (logs em
+    // arquivo deixavam o terminal mudo e o Ctrl+C não alcançava o Python) e
+    // `detached: false`.
+    // -------------------------------------------------------------------------
     const child = spawn(python.cmd, [...python.args, '-m', 'uvicorn', 'main:app', '--host', '127.0.0.1', '--port', String(porta), '--no-access-log'], {
       cwd: path.join(runtime, 'backend'),
       env: {
@@ -1225,17 +1228,14 @@ function cmdStart(args) {
         PYTHONUTF8: '1',
         PYTHONIOENCODING: 'utf-8',
       },
-      stdio: ['ignore', logFd, logFd], // NENHUM pipe para o terminal: tudo no arquivo
-      detached: true,                  // grupo próprio: sobrevive ao pai e ao terminal
-      windowsHide: true,               // nunca abre janela de console
+      stdio: 'inherit',      // o terminal HERDA o stdio: logs na tela + Ctrl+C chega nos dois
+      detached: true,        // grupo de processos próprio
+      windowsHide: true,     // nunca abre janela de console
     });
-    fs.closeSync(logFd);
-    // Regra 0.1.57: `unref()` no child — a vida do Node NÃO depende da vida do
-    // Python. O terminal preso é sustentado pela ÂNCORA abaixo (setInterval de
-    // 24h, sem unref no timer), não pelo child. Antes da 0.1.57 o launcher
-    // amarrava a morte do servidor à morte do terminal (`child.on('exit')` →
-    // `process.exit()`), e um zumbi na porta enterrava o terminal do usuário.
-    child.unref();
+    // REGRA DE OURO: NUNCA chamar `child.unref()`. O Node referência o filho —
+    // o terminal preso é sustentado pela ÂNCora (setInterval de 24h), não pelo
+    // child. O `unref()` (usado na 0.1.57) fez o prompt voltar enquanto o
+    // servidor seguia no ar: foi a regressão que esta versão desfaz.
     const keepAlive = setInterval(() => {}, 1000 * 60 * 60 * 24); // 24 horas
 
     // Captura de falhas do spawn (regra inviolável): sem listener, um erro
@@ -1254,6 +1254,13 @@ function cmdStart(args) {
     // Após a mensagem de sucesso o launcher já encerrou: a morte do Python
     // NÃO está amarrada à do Node — ele vive até o `kill` (ou o kill switch
     // do próximo start).
+    // Com `stdio: 'inherit'` a saída do uvicorn aparece AO VIVO neste terminal; o
+    // launcher espelha a própria saída em storage/logs/launcher_console.log
+    // (guardConsoleStream) — é esse o arquivo de referência para diagnóstico.
+    const logDir = path.join(home, 'storage', 'logs');
+    mkdirSync(logDir, { recursive: true });
+    const logPath = path.join(logDir, 'launcher_console.log');
+
     let sucessoAnunciado = false;
     // Regra 0.1.57: a morte do Python NÃO mata mais o terminal. O handler
     // apenas REGISTRA que o servidor caiu (para o waitForHealth abortar na
@@ -1309,7 +1316,7 @@ function cmdStart(args) {
       } else {
         console.error(`✗ O servidor não respondeu em ${url} dentro do tempo limite.`);
       }
-      console.error(`  Veja o log: ${logPath}`);
+      console.error(`  A saída do servidor está acima neste terminal; cópia do launcher em: ${logPath}`);
       mostrarFimDoLog();
       removerLock(home);
       process.exit(1);
@@ -1318,12 +1325,12 @@ function cmdStart(args) {
 
     console.log('');
     console.log(`✅ LeadMaster rodando em foreground na porta ${porta}.`);
-    console.log(`   Os logs do servidor estão em: ${logPath}`);
+    console.log('   Os logs do servidor aparecem ao vivo neste terminal.');
     console.log(`   Abra o navegador para usar: ${url}`);
     console.log('   Para encerrar, pressione Ctrl+C (encerra o servidor também).');
     console.log('   (janela fechada à força? limpe processos zumbis com: npx --yes @danhachuel/leadmaster kill)');
     console.log('');
-    console.log('ℹ O terminal fica preso exibindo os logs — a morte do servidor NÃO encerra esta sessão.');
+    console.log('ℹ O terminal fica preso exibindo os logs. Para encerrar, use Ctrl+C.');
     // start.bat nativo: garante que exista (idempotente) e lembra o usuário.
     const startBat = gerarStartBat(home);
     if (startBat) {

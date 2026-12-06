@@ -32,32 +32,37 @@ estável — o cache do `_npx` troca de hash a cada versão) e o `.bat` o execut
 **direto pelo node**, sem o npx no meio. **O npx deve ser usado APENAS para
 `install` ou atualização de versão.**
 
-## 1. Launcher (`scripts/cli.mjs`) — foreground com filho desacoplado (0.1.57)
+## 1. Launcher (`scripts/cli.mjs`) — FOREGROUND ESTRITO, regra de ouro (0.1.59)
 
-O launcher é **foreground**: o terminal fica preso exibindo os logs e o prompt só
-volta pelo **Ctrl+C**. O `kill` é **apenas fallback** para zumbis (janela
-fechada à força).
+**O terminal DEVE ficar preso. O usuário DEVE encerrar com Ctrl+C. Qualquer
+código que libere o prompt (remover a âncora, usar `unref`, stdio em arquivo no
+`start`) É PROIBIDO.**
 
-Regra central: **a vida do Node NÃO depende da vida do Python.** O terminal é
-sustentado pela **ÂNCORA** (`setInterval` de 24h), nunca pelo processo filho.
-Antes da 0.1.57 um `child.on('exit')` chamava `process.exit()` e a morte do
-servidor enterrava o terminal do usuário — isso é PROIBIDO agora.
-
-- **Spawn em arquivo + grupo próprio, filho DESREFERENCIADO:** o worker Python
-  nasce com **`stdio: ['ignore', logFd, logFd]`** (stdout/stderr em
-  `<home>/storage/logs/backend.log` — nenhum pipe/inherit para o terminal),
-  `detached: true` (grupo próprio: sobrevive ao fechamento forçado da janela) e
-  `windowsHide: true`. Após o spawn: **`fs.closeSync(logFd)`** e
-  **`child.unref()` OBRIGATÓRIO** — a vida do Node não pode depender da do Python.
+- **Spawn com `stdio: 'inherit'` (ESSENCIAL):** o terminal HERDA o stdio — os
+  logs do uvicorn aparecem ao vivo e o console é compartilhado, então o Ctrl+C
+  alcança Node E Python. `detached: true` (grupo de processos próprio) e
+  `windowsHide: true` (nunca janela de console) permanecem.
+  **PROIBIDOS no `start`:** `stdio: ['ignore', logFd, logFd]` (stdio em arquivo
+  deixava o terminal mudo e o Ctrl+C não alcançava o Python), `stdio: 'pipe'`,
+  `child.unref()` e `detached: false`.
+  **`unref()` foi a regressão da 0.1.57:** esvaziou a sessão, o prompt voltou e
+  o servidor seguiu no ar.
 - **Âncora inquebrável (OBRIGATÓRIA):** logo após o spawn,
-  `const keepAlive = setInterval(() => {}, 1000 * 60 * 60 * 24);` (24h, sem
-  unref) — é ELA que segura o terminal, não o child.
+  `const keepAlive = setInterval(() => {}, 1000 * 60 * 60 * 24);` (24h, **sem**
+  unref no timer) — é ELA que segura o terminal, não o child.
   **PROIBIDOS no código:** `readline`, `http.createServer` (dummy server),
   `await new Promise(...)`, `process.stdin.resume()`, `beforeExit` e funções
   inexistentes chamadas por engano (ex.: `pararTudo`, que gerava
   `ReferenceError` justamente na falha de health).
-- **Sem loop de retry (regra 0.1.57):** uma porta limpa, um spawn. Se o
-  servidor não sobe, o launcher mostra o motivo e para.
+- **Ctrl+C encerra pai E filho (OBRIGATÓRIO):** `encerrarSessao` (SIGINT/SIGTERM/
+  SIGBREAK) faz `clearInterval(keepAlive)`, mata a árvore do worker
+  (`matarArvoreProcesso` — `taskkill /T /F` no Windows) e remove o lock.
+  **Nenhum `process.exit(0)` no caminho de sucesso** — depois do "✅" o processo
+  só morre pelo Ctrl+C do usuário. A morte do servidor NÃO encerra a sessão: o
+  `child.on('exit')` apenas registra `servidorMorreu` para o `waitForHealth`
+  abortar na hora — nunca chama `process.exit()`.
+- **Sem loop de retry:** uma porta limpa, um spawn. Se o servidor não sobe, o
+  launcher mostra o motivo e para.
 - **Kill switch IMEDIATAMENTE antes do spawn:** além do `encerrarInstanciaAnterior`
   no início do `start`, o launcher roda `limparPortaAntesDoSpawn(home, porta)`
   antes de cada spawn — existe corrida entre escolher a porta livre e o bind, e
@@ -66,22 +71,16 @@ servidor enterrava o terminal do usuário — isso é PROIBIDO agora.
   próprio, **cmdline do processo** (`uvicorn main:app` + caminho do LeadMaster)
   ou o **lock file**. As duas últimas pegam o zumbi morto/travado, que o health
   sozinho deixava escapar. Processo de OUTRO projeto nunca é tocado.
-- **Ctrl+C encerra pai E filho (OBRIGATÓRIO):** `encerrarSessao` (SIGINT/SIGTERM/
-  SIGBREAK) faz `clearInterval(keepAlive)`, mata a árvore do worker
-  (`matarArvoreProcesso` — `taskkill /T /F` no Windows) e remove o lock. Mensagem
-  final do `start`: foreground na porta X, caminho do log, "abra o navegador",
-  "Para encerrar, pressione Ctrl+C (encerra o servidor também)." e o `kill`
-  citado só para zumbis.
-- **Morte do servidor NÃO encerra a sessão** (regra 0.1.57): o
-  `child.on('exit')` apenas registra `servidorMorreu` para o `waitForHealth`
-  abortar na hora — nunca chama `process.exit()`.
+- **O `kill`/`stop` é APENAS fallback** para processos zumbis (janela fechada à
+  força). Ensinar o `kill` como forma principal de encerramento é **PROIBIDO** —
+  o padrão ouro é o Ctrl+C, e é o que a mensagem final do `start` ensina.
 - **Nunca fingir sucesso (obrigatório):**
   - **`child.on('error')`** no spawn — erro de subida do Python imprime
     "ERRO CRÍTICO AO INICIAR O PYTHON" com comando tentado, diretório e a dica
     do `doctor` + exit 1;
   - **`waitForHealth`** confere `/api/health` antes do "✅" — servidor que não
-    sobe (ou que morreu na janela de startup) mostra o motivo + o fim do log e
-    encerra com código;
+    sobe (ou que morreu na janela de startup) mostra o motivo + a saída visível
+    no terminal e encerra com código;
   - **verificação do runtime antes do spawn** (`<runtime>/backend/main.py`) com a
     mensagem acionável *"Runtime corrompido. Rode o comando install novamente"*;
   - `process.on('uncaughtException')` loga **e encerra com código 1**.
@@ -92,6 +91,10 @@ servidor enterrava o terminal do usuário — isso é PROIBIDO agora.
   no meio) e termina com **`pause`** (janela legível após o Ctrl+C) — nunca
   `exit`. **O start.bat é o único método de uso diário: o `npx` sempre fecha o
   terminal do usuário.**
+- **Validado ao vivo (0.1.59):** `start` em home isolado → Node vivo após 45 s
+  (terminal preso), uvicorn servindo `/api/health` com os logs impressos no
+  terminal, e `taskkill /T /F` no PID do Node (o mesmo comando do handler)
+  derrubando Node **e** Python e liberando a porta.
 
 ## 2. Subprocessos Python
 

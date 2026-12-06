@@ -6,6 +6,47 @@ O formato é baseado no [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.
 A etiqueta visual de versão usa patch de dois dígitos (ex.: `0.1.00`); o registry NPM
 normaliza para a forma canônica (ex.: `0.1.0`).
 
+## [0.1.59] — 2026-12-06
+
+### Corrigido (REGRA DE OURO — terminal preso e Ctrl+C encerrando tudo)
+
+Regressão gravíssima da 0.1.57 desfeita: o `child.unref()` + `stdio` em arquivo
+esvaziavam a sessão — o prompt voltava e o app seguia no ar sem ninguém
+conseguir encerrar pelo Ctrl+C.
+
+- **`stdio: 'inherit'` no spawn do Python (ESSENCIAL):** o terminal HERDA o
+  stdio — os logs do uvicorn aparecem **ao vivo** e o console passa a ser
+  compartilhado, então o Ctrl+C alcança Node E Python. O modelo anterior
+  (`stdio: ['ignore', logFd, logFd]`) deixava o terminal mudo e o sinal não
+  alcançava o servidor. `detached: true` + `windowsHide: true` permanecem.
+- **`child.unref()` REMOVIDO (proibido):** o Node volta a referenciar o filho.
+  Quem segura o terminal preso é a **ÂNCora** (`setInterval` de 24h), não o
+  child — os dois mecanismos agora caminham juntos.
+- **Nenhum `process.exit(0)` no caminho de sucesso:** depois do "✅" o processo
+  só morre pelo **Ctrl+C** do usuário (ou por erro fatal). A morte do servidor
+  continua sem encerrar a sessão — o `child.on('exit')` apenas registra
+  `servidorMorreu` para o `waitForHealth` falhar na hora, sem loop de retry.
+- **Mensagens de diagnóstico corrigidas:** apontam a saída visível no terminal
+  (não prometem mais um `backend.log` que o modelo `inherit` não escreve).
+- **`kill`/`stop` rebaixado a fallback explícito:** a mensagem final do `start`
+  ensina **somente** o Ctrl+C; o `kill` é citado apenas para zumbis (janela
+  fechada à força). Ensinar o `kill` como método principal passou a ser
+  proibido.
+- **Regras e gate:** `AGENTS.md` (seção "REGRA DE OURO"), skill
+  `windows-runtime-guard` (§1) e `test_launcher_protections.py` reescritos para
+  o foreground estrito — o gate agora EXIGE `stdio: 'inherit'` e FALHA se
+  `child.unref()` voltar, se o `process.exit(0)` reaparecer no caminho de
+  sucesso ou se o stdio voltar para arquivo no `start`.
+- **Validado ao vivo:** `start` em home isolado → Node vivo após 45 s (terminal
+  PRESO), uvicorn respondendo `/api/health` com os logs no terminal, e
+  `taskkill /T /F` no PID do Node (o mesmo comando do handler) derrubando Node
+  **e** Python e liberando a porta. Suíte: **194 passed**.
+- **Reverte a decisão da 0.1.57:** a 0.1.57 atendeu ao pedido de "desamarrar" o
+  terminal do Python removendo o `unref()` e mantendo stdio em arquivo; o
+  resultado prático foi o prompt voltar sozinho. Este modelo (sem `unref`,
+  `stdio: 'inherit'`, âncora + Ctrl+C) é o que o usuário determina como
+  inegociável a partir de agora.
+
 ## [0.1.57] — 2026-12-03
 
 ### Corrigido (fim do loop de reinicialização e do terminal enterrado)
